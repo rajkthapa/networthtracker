@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, Fragment } from 'react';
 import { Plus, Trash2, TrendingUp, TrendingDown, Building2, Edit3, Check, X, ChevronDown, ChevronRight, RefreshCcw, Calendar } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { formatCurrency, formatPercent, ACCOUNT_TYPES, LIQUID_ACCOUNT_TYPES, INVESTMENT_ACCOUNT_TYPES } from '@/lib/utils';
@@ -478,6 +478,8 @@ export default function AccountsPage() {
         snapshotMonths={snapshotMonths}
         getAccountBalanceForMonth={getAccountBalanceForMonth}
         upsertAccountSnapshot={upsertAccountSnapshot}
+        householdMembers={householdMembers}
+        groupByOwner={hasHousehold && isEveryone}
       />
 
       {showAddModal && <AddAccountModal onClose={() => setShowAddModal(false)} defaultOwner={filter !== 'all' && filter !== 'joint' ? filter : undefined} />}
@@ -488,7 +490,9 @@ export default function AccountsPage() {
 }
 
 
-function MonthlyBalanceTracker({ accounts, accountSnapshots, snapshotMonths, getAccountBalanceForMonth, upsertAccountSnapshot }: {
+function MonthlyBalanceTracker({ accounts, accountSnapshots, snapshotMonths, getAccountBalanceForMonth, upsertAccountSnapshot, householdMembers, groupByOwner }: {
+  householdMembers: string[];
+  groupByOwner: boolean;
   accounts: Account[];
   accountSnapshots: AccountSnapshot[];
   snapshotMonths: string[];
@@ -593,6 +597,75 @@ function MonthlyBalanceTracker({ accounts, accountSnapshots, snapshotMonths, get
     return sum + (bal ?? 0);
   }, 0) : null;
   const prevNetWorth = prevAssetTotal !== null && prevDebtTotal !== null ? prevAssetTotal - prevDebtTotal : null;
+
+  const colCount = prevMonth ? 4 : 3;
+
+  // Members first (in household order), then Joint; empty groups are skipped
+  const ownerGroups = (list: Account[]) =>
+    [...householdMembers, undefined]
+      .map(owner => ({ owner, items: list.filter(a => (owner ? a.owner === owner : !a.owner)) }))
+      .filter(g => g.items.length > 0);
+
+  const renderRow = (acc: Account, indent: boolean) => {
+    const bal = getAccountBalanceForMonth(acc.id, selectedSnapMonth);
+    const prevBal = prevMonth ? getAccountBalanceForMonth(acc.id, prevMonth) : null;
+    const change = bal !== null && prevBal !== null ? bal - prevBal : null;
+
+    return (
+      <tr key={acc.id} className="border-b border-[var(--border-color)] group">
+        <td className={`py-3 px-2 ${indent ? 'pl-6' : ''}`}>
+          <div className="flex items-center gap-2">
+            <span className="text-base">{acc.icon}</span>
+            <span className="text-sm font-medium text-th-heading">{acc.name}</span>
+          </div>
+        </td>
+        <td className="py-3 px-2 text-right">
+          {editingCell === acc.id ? (
+            <div className="flex items-center justify-end gap-1">
+              <input
+                type="number"
+                value={editValue}
+                onChange={e => setEditValue(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') saveEdit(acc.id); if (e.key === 'Escape') setEditingCell(null); }}
+                className="input-field w-32 py-1 text-sm text-right"
+                autoFocus
+              />
+              <button onClick={() => saveEdit(acc.id)} className="p-1 rounded text-[var(--text-positive)] hover:bg-[var(--bg-positive-subtle)]"><Check className="w-3.5 h-3.5" /></button>
+              <button onClick={() => setEditingCell(null)} className="p-1 rounded text-th-faint hover:bg-[var(--bg-hover)]"><X className="w-3.5 h-3.5" /></button>
+            </div>
+          ) : (
+            <button
+              onClick={() => startEdit(acc.id, bal)}
+              className={`text-sm font-semibold num cursor-pointer hover:underline ${bal !== null ? 'text-th-heading' : 'text-th-faint italic'}`}
+            >
+              {bal !== null ? formatCurrency(bal) : 'Add balance'}
+            </button>
+          )}
+        </td>
+        {prevMonth && (
+          <td className="py-3 px-2 text-right">
+            {change !== null ? (
+              <span className={`text-xs font-semibold num ${change >= 0 ? 'text-[var(--text-positive)]' : 'text-[var(--text-negative)]'}`}>
+                {change >= 0 ? '+' : ''}{formatCurrency(change)}
+              </span>
+            ) : (
+              <span className="text-xs text-th-faint">—</span>
+            )}
+          </td>
+        )}
+        <td className="py-3 px-2 text-right">
+          {editingCell !== acc.id && (
+            <button
+              onClick={() => startEdit(acc.id, bal)}
+              className="p-1.5 rounded-lg text-th-faint hover:text-[var(--text-accent)] hover:bg-[var(--bg-accent-subtle)] opacity-0 group-hover:opacity-100 transition-all"
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </td>
+      </tr>
+    );
+  };
 
   if (accounts.length === 0) return null;
 
@@ -701,140 +774,39 @@ function MonthlyBalanceTracker({ accounts, accountSnapshots, snapshotMonths, get
             </tr>
           </thead>
           <tbody>
-            {assetAccounts.length > 0 && (
-              <tr>
-                <td colSpan={prevMonth ? 4 : 3} className="pt-3 pb-1 px-2">
-                  <span className="text-[10px] font-semibold text-[var(--text-positive)] uppercase tracking-wider">Assets</span>
-                </td>
-              </tr>
-            )}
-            {assetAccounts.map(acc => {
-              const bal = getAccountBalanceForMonth(acc.id, selectedSnapMonth);
-              const prevBal = prevMonth ? getAccountBalanceForMonth(acc.id, prevMonth) : null;
-              const change = bal !== null && prevBal !== null ? bal - prevBal : null;
-
-              return (
-                <tr key={acc.id} className="border-b border-[var(--border-color)] group">
-                  <td className="py-3 px-2">
-                    <div className="flex items-center gap-2">
-                      <span className="text-base">{acc.icon}</span>
-                      <span className="text-sm font-medium text-th-heading">{acc.name}</span>
-                    </div>
-                  </td>
-                  <td className="py-3 px-2 text-right">
-                    {editingCell === acc.id ? (
-                      <div className="flex items-center justify-end gap-1">
-                        <input
-                          type="number"
-                          value={editValue}
-                          onChange={e => setEditValue(e.target.value)}
-                          onKeyDown={e => { if (e.key === 'Enter') saveEdit(acc.id); if (e.key === 'Escape') setEditingCell(null); }}
-                          className="input-field w-32 py-1 text-sm text-right"
-                          autoFocus
-                        />
-                        <button onClick={() => saveEdit(acc.id)} className="p-1 rounded text-[var(--text-positive)] hover:bg-[var(--bg-positive-subtle)]"><Check className="w-3.5 h-3.5" /></button>
-                        <button onClick={() => setEditingCell(null)} className="p-1 rounded text-th-faint hover:bg-[var(--bg-hover)]"><X className="w-3.5 h-3.5" /></button>
-                      </div>
-                    ) : (
-                      <button
-                        onClick={() => startEdit(acc.id, bal)}
-                        className={`text-sm font-semibold num cursor-pointer hover:underline ${bal !== null ? 'text-th-heading' : 'text-th-faint italic'}`}
-                      >
-                        {bal !== null ? formatCurrency(bal) : 'Add balance'}
-                      </button>
-                    )}
-                  </td>
-                  {prevMonth && (
-                    <td className="py-3 px-2 text-right">
-                      {change !== null ? (
-                        <span className={`text-xs font-semibold num ${change >= 0 ? 'text-[var(--text-positive)]' : 'text-[var(--text-negative)]'}`}>
-                          {change >= 0 ? '+' : ''}{formatCurrency(change)}
-                        </span>
-                      ) : (
-                        <span className="text-xs text-th-faint">—</span>
-                      )}
-                    </td>
-                  )}
-                  <td className="py-3 px-2 text-right">
-                    {editingCell !== acc.id && (
-                      <button
-                        onClick={() => startEdit(acc.id, bal)}
-                        className="p-1.5 rounded-lg text-th-faint hover:text-[var(--text-accent)] hover:bg-[var(--bg-accent-subtle)] opacity-0 group-hover:opacity-100 transition-all"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
+            {[
+              { key: 'assets', label: 'Assets', list: assetAccounts, cls: 'text-[var(--text-positive)]' },
+              { key: 'debts', label: 'Debts', list: debtAccounts, cls: 'text-[var(--text-negative)]' },
+            ].filter(sec => sec.list.length > 0).map((sec, si) => (
+              <Fragment key={sec.key}>
+                <tr>
+                  <td colSpan={colCount} className={`${si === 0 ? 'pt-3' : 'pt-5'} pb-1 px-2`}>
+                    <span className={`text-[10px] font-semibold uppercase tracking-wider ${sec.cls}`}>{sec.label}</span>
                   </td>
                 </tr>
-              );
-            })}
-            {debtAccounts.length > 0 && (
-              <tr>
-                <td colSpan={prevMonth ? 4 : 3} className="pt-4 pb-1 px-2">
-                  <span className="text-[10px] font-semibold text-[var(--text-negative)] uppercase tracking-wider">Debts</span>
-                </td>
-              </tr>
-            )}
-            {debtAccounts.map(acc => {
-              const bal = getAccountBalanceForMonth(acc.id, selectedSnapMonth);
-              const prevBal = prevMonth ? getAccountBalanceForMonth(acc.id, prevMonth) : null;
-              const change = bal !== null && prevBal !== null ? bal - prevBal : null;
-
-              return (
-                <tr key={acc.id} className="border-b border-[var(--border-color)] group">
-                  <td className="py-3 px-2">
-                    <div className="flex items-center gap-2">
-                      <span className="text-base">{acc.icon}</span>
-                      <span className="text-sm font-medium text-th-heading">{acc.name}</span>
-                    </div>
-                  </td>
-                  <td className="py-3 px-2 text-right">
-                    {editingCell === acc.id ? (
-                      <div className="flex items-center justify-end gap-1">
-                        <input
-                          type="number"
-                          value={editValue}
-                          onChange={e => setEditValue(e.target.value)}
-                          onKeyDown={e => { if (e.key === 'Enter') saveEdit(acc.id); if (e.key === 'Escape') setEditingCell(null); }}
-                          className="input-field w-32 py-1 text-sm text-right"
-                          autoFocus
-                        />
-                        <button onClick={() => saveEdit(acc.id)} className="p-1 rounded text-[var(--text-positive)] hover:bg-[var(--bg-positive-subtle)]"><Check className="w-3.5 h-3.5" /></button>
-                        <button onClick={() => setEditingCell(null)} className="p-1 rounded text-th-faint hover:bg-[var(--bg-hover)]"><X className="w-3.5 h-3.5" /></button>
-                      </div>
-                    ) : (
-                      <button
-                        onClick={() => startEdit(acc.id, bal)}
-                        className={`text-sm font-semibold num cursor-pointer hover:underline ${bal !== null ? 'text-th-heading' : 'text-th-faint italic'}`}
-                      >
-                        {bal !== null ? formatCurrency(bal) : 'Add balance'}
-                      </button>
-                    )}
-                  </td>
-                  {prevMonth && (
-                    <td className="py-3 px-2 text-right">
-                      {change !== null ? (
-                        <span className={`text-xs font-semibold num ${change >= 0 ? 'text-[var(--text-positive)]' : 'text-[var(--text-negative)]'}`}>
-                          {change >= 0 ? '+' : ''}{formatCurrency(change)}
-                        </span>
-                      ) : (
-                        <span className="text-xs text-th-faint">—</span>
-                      )}
-                    </td>
-                  )}
-                  <td className="py-3 px-2 text-right">
-                    {editingCell !== acc.id && (
-                      <button
-                        onClick={() => startEdit(acc.id, bal)}
-                        className="p-1.5 rounded-lg text-th-faint hover:text-[var(--text-accent)] hover:bg-[var(--bg-accent-subtle)] opacity-0 group-hover:opacity-100 transition-all"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
+                {groupByOwner
+                  ? ownerGroups(sec.list).map(g => {
+                      const sub = g.items.reduce((s, a) => s + (getAccountBalanceForMonth(a.id, selectedSnapMonth) ?? 0), 0);
+                      const missing = g.items.filter(a => getAccountBalanceForMonth(a.id, selectedSnapMonth) === null).length;
+                      return (
+                        <Fragment key={sec.key + (g.owner || '__joint')}>
+                          <tr className="bg-[var(--bg-subtle)]">
+                            <td colSpan={colCount} className="py-2 px-2">
+                              <div className="flex items-center gap-2">
+                                <PersonAvatar name={g.owner} members={householdMembers} size="sm" />
+                                <span className="text-xs font-semibold text-th-heading">{g.owner || JOINT_LABEL}</span>
+                                {missing > 0 && <span className="text-[10px] text-th-faint">{missing} to fill</span>}
+                                <span className="ml-auto text-xs font-semibold text-th-heading num">{formatCurrency(sub)}</span>
+                              </div>
+                            </td>
+                          </tr>
+                          {g.items.map(acc => renderRow(acc, true))}
+                        </Fragment>
+                      );
+                    })
+                  : sec.list.map(acc => renderRow(acc, false))}
+              </Fragment>
+            ))}
           </tbody>
         </table>
       </div>
