@@ -5,9 +5,10 @@ import { X, Loader2 } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useToast } from '@/lib/toast-context';
 import { ACCOUNT_TYPES, DEBT_TYPES } from '@/lib/utils';
+import { PersonAvatar, JOINT_LABEL } from '@/components/household/Household';
 
-export function AddAccountModal({ onClose }: { onClose: () => void }) {
-  const { addAccount } = useApp();
+export function AddAccountModal({ onClose, defaultOwner }: { onClose: () => void; defaultOwner?: string }) {
+  const { addAccount, householdMembers } = useApp();
   const { toast } = useToast();
   const [isDebt, setIsDebt] = useState(false);
   const [name, setName] = useState('');
@@ -15,6 +16,7 @@ export function AddAccountModal({ onClose }: { onClose: () => void }) {
   const [balance, setBalance] = useState('');
   const [institution, setInstitution] = useState('');
   const [interestRate, setInterestRate] = useState('');
+  const [owner, setOwner] = useState<string | undefined>(defaultOwner);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -39,6 +41,7 @@ export function AddAccountModal({ onClose }: { onClose: () => void }) {
         icon: typeInfo?.icon || '💰',
         isDebt,
         interestRate: interestRate ? parseFloat(interestRate) : undefined,
+        owner,
       });
       toast(`${isDebt ? 'Debt' : 'Account'} "${name}" added`);
       onClose();
@@ -91,6 +94,27 @@ export function AddAccountModal({ onClose }: { onClose: () => void }) {
             <label className="block text-sm font-medium text-th-body mb-1.5">Account Name</label>
             <input type="text" value={name} onChange={e => setName(e.target.value)} placeholder="e.g., Chase Checking" className="input-field" required />
           </div>
+
+          {householdMembers.length > 0 && (
+            <div>
+              <label className="block text-sm font-medium text-th-body mb-2">Belongs to</label>
+              <div className="flex flex-wrap gap-2">
+                {[...householdMembers, undefined].map(m => (
+                  <button
+                    key={m || '__joint'}
+                    type="button"
+                    onClick={() => setOwner(m)}
+                    className={`flex items-center gap-1.5 pl-1 pr-3 py-1 rounded-full border-2 text-xs font-medium transition-all ${
+                      owner === m ? 'border-primary-500 bg-primary-500/10 text-th-heading' : 'border-[var(--border-color)] text-th-body hover:border-[var(--border-strong)]'
+                    }`}
+                  >
+                    <PersonAvatar name={m} members={householdMembers} size="sm" />
+                    {m || JOINT_LABEL}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div>
             <label className="block text-sm font-medium text-th-body mb-2">Account Type</label>

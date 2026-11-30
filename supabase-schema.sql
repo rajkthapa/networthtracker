@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS accounts (
   icon TEXT DEFAULT '💰',
   is_debt BOOLEAN DEFAULT false,
   interest_rate DECIMAL(5,2),
+  owner TEXT, -- household member name; NULL = joint
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -121,6 +122,9 @@ CREATE TABLE IF NOT EXISTS plaid_accounts (
 
 -- Add plaid_transaction_id to transactions for dedup
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS plaid_transaction_id TEXT UNIQUE;
+
+-- Household members (people accounts can belong to)
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS household_members TEXT[] NOT NULL DEFAULT '{}';
 
 -- Indexes
 CREATE INDEX IF NOT EXISTS idx_transactions_user_date ON transactions(user_id, date DESC);

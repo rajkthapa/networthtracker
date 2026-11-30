@@ -8,14 +8,21 @@ import type { Account, AccountSnapshot } from '@/lib/types';
 import { AddAccountModal } from '@/components/modals/AddAccountModal';
 import { AddStockModal } from '@/components/modals/AddStockModal';
 import { UpgradeModal } from '@/components/subscription/UpgradeModal';
+import { HouseholdBar, OwnerPill, PersonAvatar, JOINT_LABEL, type OwnerFilter } from '@/components/household/Household';
 import { useSubscription } from '@/lib/subscription-context';
 import { useToast } from '@/lib/toast-context';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from 'recharts';
 
 const INVESTMENT_TYPES = INVESTMENT_ACCOUNT_TYPES;
 
+function matchesOwner(a: Account, filter: OwnerFilter) {
+  if (filter === 'all') return true;
+  if (filter === 'joint') return !a.owner;
+  return a.owner === filter;
+}
+
 export default function AccountsPage() {
-  const { accounts, totalAssets, totalDebts, netWorth, totalCryptoValue, deleteAccount, updateAccount, getStocksByAccount, deleteStockHolding, refreshStockPrices, pricesLoading, accountSnapshots, upsertAccountSnapshot, getAccountBalanceForMonth, snapshotMonths } = useApp();
+  const { accounts, totalAssets: allAssets, totalDebts: allDebts, netWorth: allNetWorth, totalCryptoValue, deleteAccount, updateAccount, getStocksByAccount, deleteStockHolding, refreshStockPrices, pricesLoading, accountSnapshots, upsertAccountSnapshot, getAccountBalanceForMonth, snapshotMonths, householdMembers } = useApp();
   const { isPro } = useSubscription();
   const { toast } = useToast();
   const [showAddModal, setShowAddModal] = useState(false);
@@ -24,13 +31,42 @@ export default function AccountsPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editBalance, setEditBalance] = useState('');
   const [expandedAccounts, setExpandedAccounts] = useState<Set<string>>(new Set());
+  const [ownerFilter, setOwnerFilter] = useState<OwnerFilter>('all');
 
-  const assets = accounts.filter(a => !a.isDebt).sort((a, b) => b.balance - a.balance);
+  const hasHousehold = householdMembers.length > 0;
+  // A filter pointing at a person who no longer exists falls back to everyone
+  const filter: OwnerFilter = !hasHousehold || (ownerFilter !== 'all' && ownerFilter !== 'joint' && !householdMembers.includes(ownerFilter)) ? 'all' : ownerFilter;
+  const isEveryone = filter === 'all';
+
+  const visibleAccounts = useMemo(() => accounts.filter(a => matchesOwner(a, filter)), [accounts, filter]);
+
+  // Crypto holdings have no owner, so they only count toward "Everyone"
+  const cryptoInView = isEveryone ? totalCryptoValue : 0;
+
+  const assets = visibleAccounts.filter(a => !a.isDebt).sort((a, b) => b.balance - a.balance);
   const liquidAssets = assets.filter(a => LIQUID_ACCOUNT_TYPES.includes(a.type));
   const illiquidAssets = assets.filter(a => !LIQUID_ACCOUNT_TYPES.includes(a.type));
-  const totalLiquid = liquidAssets.reduce((s, a) => s + a.balance, 0) + totalCryptoValue;
+  const totalLiquid = liquidAssets.reduce((s, a) => s + a.balance, 0) + cryptoInView;
   const totalIlliquid = illiquidAssets.reduce((s, a) => s + a.balance, 0);
-  const debts = accounts.filter(a => a.isDebt).sort((a, b) => b.balance - a.balance);
+  const debts = visibleAccounts.filter(a => a.isDebt).sort((a, b) => b.balance - a.balance);
+
+  const totalAssets = isEveryone ? allAssets : assets.reduce((s, a) => s + a.balance, 0);
+  const totalDebts = isEveryone ? allDebts : debts.reduce((s, a) => s + a.balance, 0);
+  const netWorth = isEveryone ? allNetWorth : totalAssets - totalDebts;
+
+  const netByOwner = (o: OwnerFilter) => {
+    const list = accounts.filter(a => matchesOwner(a, o));
+    const net = list.reduce((s, a) => s + (a.isDebt ? -a.balance : a.balance), 0);
+    return { net, count: list.length };
+  };
+
+  // Assets grouped by person (only when a household exists and we're looking at everyone)
+  const assetGroups = useMemo(() => {
+    if (!hasHousehold || !isEveryone) return [];
+    const groups = householdMembers.map(m => ({ owner: m as string | undefined, label: m, items: assets.filter(a => a.owner === m) }));
+    groups.push({ owner: undefined, label: JOINT_LABEL, items: assets.filter(a => !a.owner) });
+    return groups.filter(g => g.items.length > 0 || g.owner !== undefined);
+  }, [hasHousehold, isEveryone, householdMembers, assets]);
 
   const assetsByType = assets.reduce((acc, a) => {
     const type = ACCOUNT_TYPES.find(t => t.id === a.type);
@@ -43,6 +79,7 @@ export default function AccountsPage() {
     const type = ACCOUNT_TYPES.find(t => t.name === name);
     return { name, value, color: type?.color || '#868e96' };
   }).sort((a, b) => b.value - a.value);
+  const pieTotal = assetPieData.reduce((s, d) => s + d.value, 0);
 
   const startEdit = (id: string, balance: number) => {
     setEditingId(id);
@@ -69,11 +106,128 @@ export default function AccountsPage() {
   const debtToAssetRatio = totalAssets > 0 ? (totalDebts / totalAssets) * 100 : 0;
   const totalInterestPerYear = debts.reduce((s, d) => s + (d.balance * (d.interestRate || 0) / 100), 0);
 
+  const renderAsset = (acc: Account) => {
+    const isInvestment = isInvestmentAccount(acc.type);
+    const stocks = isInvestment ? getStocksByAccount(acc.id) : [];
+    const isExpanded = expandedAccounts.has(acc.id);
+    const stocksValue = stocks.reduce((s, st) => s + st.shares * st.currentPrice, 0);
+    const stocksCost = stocks.reduce((s, st) => s + st.shares * st.avgCostBasis, 0);
+    const stocksPnL = stocksValue - stocksCost;
+    const isLiquid = LIQUID_ACCOUNT_TYPES.includes(acc.type);
+
+    return (
+      <div key={acc.id} className="rounded-2xl border border-[var(--border-color)] hover:border-[var(--border-stronger)] transition-all">
+        <div className="flex items-center gap-3 p-4 group">
+          {isInvestment ? (
+            <button onClick={() => toggleExpand(acc.id)} className="w-6 h-6 flex items-center justify-center rounded-lg hover:bg-[var(--bg-hover-strong)] transition-colors text-th-faint">
+              {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+            </button>
+          ) : (
+            <div className="w-6" />
+          )}
+          <div className="w-12 h-12 rounded-2xl flex items-center justify-center text-xl shrink-0" style={{ backgroundColor: acc.color + '18' }}>
+            {acc.icon}
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-semibold text-th-heading truncate">{acc.name}</p>
+            <div className="flex flex-wrap items-center gap-2 mt-0.5">
+              <p className="text-xs text-th-faint">{acc.institution || ACCOUNT_TYPES.find(t => t.id === acc.type)?.name || acc.type}</p>
+              {hasHousehold && isEveryone && (
+                <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${isLiquid ? 'bg-[var(--bg-teal-subtle)] text-[var(--text-teal-label)]' : 'bg-[var(--bg-amber-subtle)] text-[var(--text-amber-label)]'}`}>
+                  {isLiquid ? 'Liquid' : 'Illiquid'}
+                </span>
+              )}
+              {isInvestment && stocks.length > 0 && (
+                <span className="text-[10px] text-th-faint bg-[var(--bg-hover)] px-1.5 py-0.5 rounded-full">{stocks.length} positions</span>
+              )}
+              {!(hasHousehold && isEveryone) && <OwnerPill accountId={acc.id} owner={acc.owner} />}
+            </div>
+          </div>
+          {hasHousehold && isEveryone && <div className="hidden sm:block"><OwnerPill accountId={acc.id} owner={acc.owner} /></div>}
+          <div className="flex items-center gap-2">
+            {editingId === acc.id ? (
+              <div className="flex items-center gap-1">
+                <input type="number" value={editBalance} onChange={e => setEditBalance(e.target.value)} className="input-field w-28 py-1 text-sm" autoFocus />
+                <button onClick={() => saveEdit(acc.id)} className="p-1.5 rounded-lg text-success-400 hover:bg-success-500/10"><Check className="w-4 h-4" /></button>
+                <button onClick={() => setEditingId(null)} className="p-1.5 rounded-lg text-th-faint hover:bg-[var(--bg-hover)]"><X className="w-4 h-4" /></button>
+              </div>
+            ) : (
+              <>
+                <p className="text-sm font-bold text-th-heading num">{formatCurrency(acc.balance)}</p>
+                <button onClick={() => startEdit(acc.id, acc.balance)} className="p-1.5 rounded-lg text-th-faint hover:text-primary-500 hover:bg-primary-500/10 opacity-0 group-hover:opacity-100 transition-all"><Edit3 className="w-3.5 h-3.5" /></button>
+                <button onClick={() => { deleteAccount(acc.id); toast('Account deleted'); }} className="p-1.5 rounded-lg text-th-faint hover:text-danger-400 hover:bg-danger-500/10 opacity-0 group-hover:opacity-100 transition-all"><Trash2 className="w-3.5 h-3.5" /></button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {isInvestment && isExpanded && (
+          <div className="border-t border-[var(--border-color)] bg-[var(--bg-inset)] px-4 pb-4 rounded-b-2xl">
+            <div className="flex items-center justify-between py-3">
+              <p className="text-xs font-semibold text-th-muted uppercase tracking-wider">Stock Positions</p>
+              <div className="flex items-center gap-3">
+                {stocks.length > 0 && (
+                  <span className={`text-xs font-semibold ${stocksPnL >= 0 ? 'text-[var(--text-positive)]' : 'text-[var(--text-negative)]'}`}>
+                    P&L: {stocksPnL >= 0 ? '+' : ''}{formatCurrency(stocksPnL)}
+                  </span>
+                )}
+                <button onClick={() => setShowStockModal({ accountId: acc.id, accountName: acc.name })} className="flex items-center gap-1 text-xs text-[var(--text-accent)] hover:text-[var(--text-accent)] font-medium">
+                  <Plus className="w-3.5 h-3.5" /> Add Position
+                </button>
+              </div>
+            </div>
+            {stocks.length > 0 ? (
+              <div className="space-y-2">
+                {stocks.map(stock => {
+                  const value = stock.shares * stock.currentPrice;
+                  const cost = stock.shares * stock.avgCostBasis;
+                  const pnl = value - cost;
+                  const pnlPercent = cost > 0 ? (pnl / cost) * 100 : 0;
+                  return (
+                    <div key={stock.id} className="flex items-center gap-3 p-3 rounded-xl bg-th-card border border-[var(--border-color)] group/stock">
+                      <div className="w-9 h-9 rounded-lg bg-primary-500/10 flex items-center justify-center">
+                        <span className="text-xs font-bold text-[var(--text-accent)]">{stock.ticker}</span>
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-xs font-semibold text-th-heading truncate">{stock.name}</p>
+                        <p className="text-[10px] text-th-faint">{stock.shares} shares @ {formatCurrency(stock.avgCostBasis)}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-xs font-bold text-th-heading">{formatCurrency(value)}</p>
+                        <p className={`text-[10px] font-semibold ${pnl >= 0 ? 'text-[var(--text-positive)]' : 'text-[var(--text-negative)]'}`}>
+                          {pnl >= 0 ? '+' : ''}{formatCurrency(pnl)} ({formatPercent(pnlPercent)})
+                        </p>
+                      </div>
+                      <button onClick={() => { deleteStockHolding(stock.id); toast('Stock position removed'); }} className="p-1 rounded-lg text-th-faint hover:text-danger-400 hover:bg-danger-500/10 opacity-0 group-hover/stock:opacity-100 transition-all">
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+                <div className="flex items-center justify-between pt-2 px-1 text-xs text-th-muted border-t border-[var(--border-color)]">
+                  <span>Total ({stocks.length} positions)</span>
+                  <span className="font-semibold text-th-heading">{formatCurrency(stocksValue)}</span>
+                </div>
+              </div>
+            ) : (
+              <div className="text-center py-6 text-th-faint text-xs">
+                <p>No positions yet.</p>
+                <button onClick={() => setShowStockModal({ accountId: acc.id, accountName: acc.name })} className="mt-1 text-[var(--text-accent)] hover:underline">Add your first stock position</button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const viewLabel = isEveryone ? null : filter === 'joint' ? JOINT_LABEL : filter;
+
   return (
     <div className="space-y-6 animate-fade-in">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="page-header">Accounts & Assets</h1>
+          <h1 className="page-header">Accounts & Assets{viewLabel && <span className="text-th-muted font-semibold"> · {viewLabel}</span>}</h1>
           <p className="text-sm text-th-muted mt-1">{assets.length} assets, {debts.length} debts</p>
         </div>
         <div className="flex gap-2">
@@ -94,6 +248,8 @@ export default function AccountsPage() {
           </button>
         </div>
       </div>
+
+      <HouseholdBar filter={filter} onFilter={setOwnerFilter} netByOwner={netByOwner} everyoneNet={allNetWorth} />
 
       {/* Summary Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
@@ -158,7 +314,7 @@ export default function AccountsPage() {
               <div key={d.name} className="flex items-center gap-1.5 text-xs">
                 <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: d.color }} />
                 <span className="text-th-body">{d.name}</span>
-                <span className="text-th-faint">({((d.value / totalAssets) * 100).toFixed(1)}%)</span>
+                <span className="text-th-faint">({pieTotal > 0 ? ((d.value / pieTotal) * 100).toFixed(1) : '0.0'}%)</span>
               </div>
             ))}
           </div>
@@ -214,232 +370,50 @@ export default function AccountsPage() {
           </div>
         )}
 
-        {liquidAssets.length > 0 && (
-          <div className="mb-4">
-            <p className="text-xs font-semibold text-[var(--text-teal-label)] uppercase tracking-wider mb-3">Liquid Assets</p>
-            <div className="space-y-3">
-              {liquidAssets.map(acc => {
-                const isInvestment = isInvestmentAccount(acc.type);
-                const stocks = isInvestment ? getStocksByAccount(acc.id) : [];
-                const isExpanded = expandedAccounts.has(acc.id);
-                const stocksValue = stocks.reduce((s, st) => s + st.shares * st.currentPrice, 0);
-                const stocksCost = stocks.reduce((s, st) => s + st.shares * st.avgCostBasis, 0);
-                const stocksPnL = stocksValue - stocksCost;
-
-                return (
-                  <div key={acc.id} className="rounded-2xl border border-[var(--border-color)] hover:border-[var(--border-stronger)] transition-all overflow-hidden">
-                    <div className="flex items-center gap-3 p-4 group">
-                      {isInvestment ? (
-                        <button onClick={() => toggleExpand(acc.id)} className="w-6 h-6 flex items-center justify-center rounded-lg hover:bg-[var(--bg-hover-strong)] transition-colors text-th-faint">
-                          {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-                        </button>
-                      ) : (
-                        <div className="w-6" />
-                      )}
-                      <div className="w-12 h-12 rounded-2xl flex items-center justify-center text-xl" style={{ backgroundColor: acc.color + '18' }}>
-                        {acc.icon}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-semibold text-th-heading truncate">{acc.name}</p>
-                        <div className="flex items-center gap-2">
-                          <p className="text-xs text-th-faint">{acc.institution || ACCOUNT_TYPES.find(t => t.id === acc.type)?.name || acc.type}</p>
-                          {isInvestment && stocks.length > 0 && (
-                            <span className="text-[10px] text-th-faint bg-[var(--bg-hover)] px-1.5 py-0.5 rounded-full">{stocks.length} positions</span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {editingId === acc.id ? (
-                          <div className="flex items-center gap-1">
-                            <input type="number" value={editBalance} onChange={e => setEditBalance(e.target.value)} className="input-field w-28 py-1 text-sm" autoFocus />
-                            <button onClick={() => saveEdit(acc.id)} className="p-1.5 rounded-lg text-success-400 hover:bg-success-500/10"><Check className="w-4 h-4" /></button>
-                            <button onClick={() => setEditingId(null)} className="p-1.5 rounded-lg text-th-faint hover:bg-[var(--bg-hover)]"><X className="w-4 h-4" /></button>
-                          </div>
-                        ) : (
-                          <>
-                            <p className="text-sm font-bold text-th-heading num">{formatCurrency(acc.balance)}</p>
-                            <button onClick={() => startEdit(acc.id, acc.balance)} className="p-1.5 rounded-lg text-th-faint hover:text-primary-500 hover:bg-primary-500/10 opacity-0 group-hover:opacity-100 transition-all"><Edit3 className="w-3.5 h-3.5" /></button>
-                            <button onClick={() => { deleteAccount(acc.id); toast('Account deleted'); }} className="p-1.5 rounded-lg text-th-faint hover:text-danger-400 hover:bg-danger-500/10 opacity-0 group-hover:opacity-100 transition-all"><Trash2 className="w-3.5 h-3.5" /></button>
-                          </>
-                        )}
-                      </div>
+        {assetGroups.length > 0 ? (
+          <div className="space-y-6">
+            {assetGroups.map(g => {
+              const groupTotal = g.items.reduce((s, a) => s + a.balance, 0);
+              const share = totalAssets > 0 ? (groupTotal / totalAssets) * 100 : 0;
+              return (
+                <div key={g.label}>
+                  <button
+                    type="button"
+                    onClick={() => setOwnerFilter(g.owner ?? 'joint')}
+                    className="w-full flex items-center gap-3 mb-3 pb-2 border-b border-[var(--border-color)] text-left group/head"
+                  >
+                    <PersonAvatar name={g.owner} members={householdMembers} />
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-semibold text-th-heading group-hover/head:text-[var(--text-accent)] transition-colors">{g.label}</p>
+                      <p className="text-[11px] text-th-faint">{g.items.length} account{g.items.length !== 1 ? 's' : ''} · {share.toFixed(0)}% of assets</p>
                     </div>
-
-                    {isInvestment && isExpanded && (
-                      <div className="border-t border-[var(--border-color)] bg-[var(--bg-inset)] px-4 pb-4">
-                        <div className="flex items-center justify-between py-3">
-                          <p className="text-xs font-semibold text-th-muted uppercase tracking-wider">Stock Positions</p>
-                          <div className="flex items-center gap-3">
-                            {stocks.length > 0 && (
-                              <span className={`text-xs font-semibold ${stocksPnL >= 0 ? 'text-[var(--text-positive)]' : 'text-[var(--text-negative)]'}`}>
-                                P&L: {stocksPnL >= 0 ? '+' : ''}{formatCurrency(stocksPnL)}
-                              </span>
-                            )}
-                            <button onClick={() => setShowStockModal({ accountId: acc.id, accountName: acc.name })} className="flex items-center gap-1 text-xs text-[var(--text-accent)] hover:text-[var(--text-accent)] font-medium">
-                              <Plus className="w-3.5 h-3.5" /> Add Position
-                            </button>
-                          </div>
-                        </div>
-                        {stocks.length > 0 ? (
-                          <div className="space-y-2">
-                            {stocks.map(stock => {
-                              const value = stock.shares * stock.currentPrice;
-                              const cost = stock.shares * stock.avgCostBasis;
-                              const pnl = value - cost;
-                              const pnlPercent = cost > 0 ? (pnl / cost) * 100 : 0;
-                              return (
-                                <div key={stock.id} className="flex items-center gap-3 p-3 rounded-xl bg-th-card border border-[var(--border-color)] group/stock">
-                                  <div className="w-9 h-9 rounded-lg bg-primary-500/10 flex items-center justify-center">
-                                    <span className="text-xs font-bold text-[var(--text-accent)]">{stock.ticker}</span>
-                                  </div>
-                                  <div className="flex-1 min-w-0">
-                                    <p className="text-xs font-semibold text-th-heading truncate">{stock.name}</p>
-                                    <p className="text-[10px] text-th-faint">{stock.shares} shares @ {formatCurrency(stock.avgCostBasis)}</p>
-                                  </div>
-                                  <div className="text-right">
-                                    <p className="text-xs font-bold text-th-heading">{formatCurrency(value)}</p>
-                                    <p className={`text-[10px] font-semibold ${pnl >= 0 ? 'text-[var(--text-positive)]' : 'text-[var(--text-negative)]'}`}>
-                                      {pnl >= 0 ? '+' : ''}{formatCurrency(pnl)} ({formatPercent(pnlPercent)})
-                                    </p>
-                                  </div>
-                                  <button onClick={() => { deleteStockHolding(stock.id); toast('Stock position removed'); }} className="p-1 rounded-lg text-th-faint hover:text-danger-400 hover:bg-danger-500/10 opacity-0 group-hover/stock:opacity-100 transition-all">
-                                    <Trash2 className="w-3 h-3" />
-                                  </button>
-                                </div>
-                              );
-                            })}
-                            <div className="flex items-center justify-between pt-2 px-1 text-xs text-th-muted border-t border-[var(--border-color)]">
-                              <span>Total ({stocks.length} positions)</span>
-                              <span className="font-semibold text-th-heading">{formatCurrency(stocksValue)}</span>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="text-center py-6 text-th-faint text-xs">
-                            <p>No positions yet.</p>
-                            <button onClick={() => setShowStockModal({ accountId: acc.id, accountName: acc.name })} className="mt-1 text-[var(--text-accent)] hover:underline">Add your first stock position</button>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                    <p className="text-sm font-bold text-th-heading num">{formatCurrency(groupTotal)}</p>
+                  </button>
+                  {g.items.length > 0 ? (
+                    <div className="space-y-3">{g.items.map(renderAsset)}</div>
+                  ) : (
+                    <p className="text-xs text-th-faint py-3 px-1">No accounts yet. Use the name pill on any account to move it to {g.label}, or pick {g.label} when adding one.</p>
+                  )}
+                </div>
+              );
+            })}
           </div>
-        )}
-
-        {illiquidAssets.length > 0 && (
-          <div>
-            <p className="text-xs font-semibold text-[var(--text-amber-label)] uppercase tracking-wider mb-3">Illiquid Assets</p>
-            <div className="space-y-3">
-              {illiquidAssets.map(acc => {
-                const isInvestment = isInvestmentAccount(acc.type);
-                const stocks = isInvestment ? getStocksByAccount(acc.id) : [];
-                const isExpanded = expandedAccounts.has(acc.id);
-                const stocksValue = stocks.reduce((s, st) => s + st.shares * st.currentPrice, 0);
-                const stocksCost = stocks.reduce((s, st) => s + st.shares * st.avgCostBasis, 0);
-                const stocksPnL = stocksValue - stocksCost;
-
-                return (
-                  <div key={acc.id} className="rounded-2xl border border-[var(--border-color)] hover:border-[var(--border-stronger)] transition-all overflow-hidden">
-                    <div className="flex items-center gap-3 p-4 group">
-                      {isInvestment ? (
-                        <button onClick={() => toggleExpand(acc.id)} className="w-6 h-6 flex items-center justify-center rounded-lg hover:bg-[var(--bg-hover-strong)] transition-colors text-th-faint">
-                          {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-                        </button>
-                      ) : (
-                        <div className="w-6" />
-                      )}
-                      <div className="w-12 h-12 rounded-2xl flex items-center justify-center text-xl" style={{ backgroundColor: acc.color + '18' }}>
-                        {acc.icon}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-semibold text-th-heading truncate">{acc.name}</p>
-                        <div className="flex items-center gap-2">
-                          <p className="text-xs text-th-faint">{acc.institution || ACCOUNT_TYPES.find(t => t.id === acc.type)?.name || acc.type}</p>
-                          {isInvestment && stocks.length > 0 && (
-                            <span className="text-[10px] text-th-faint bg-[var(--bg-hover)] px-1.5 py-0.5 rounded-full">{stocks.length} positions</span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {editingId === acc.id ? (
-                          <div className="flex items-center gap-1">
-                            <input type="number" value={editBalance} onChange={e => setEditBalance(e.target.value)} className="input-field w-28 py-1 text-sm" autoFocus />
-                            <button onClick={() => saveEdit(acc.id)} className="p-1.5 rounded-lg text-success-400 hover:bg-success-500/10"><Check className="w-4 h-4" /></button>
-                            <button onClick={() => setEditingId(null)} className="p-1.5 rounded-lg text-th-faint hover:bg-[var(--bg-hover)]"><X className="w-4 h-4" /></button>
-                          </div>
-                        ) : (
-                          <>
-                            <p className="text-sm font-bold text-th-heading num">{formatCurrency(acc.balance)}</p>
-                            <button onClick={() => startEdit(acc.id, acc.balance)} className="p-1.5 rounded-lg text-th-faint hover:text-primary-500 hover:bg-primary-500/10 opacity-0 group-hover:opacity-100 transition-all"><Edit3 className="w-3.5 h-3.5" /></button>
-                            <button onClick={() => { deleteAccount(acc.id); toast('Account deleted'); }} className="p-1.5 rounded-lg text-th-faint hover:text-danger-400 hover:bg-danger-500/10 opacity-0 group-hover:opacity-100 transition-all"><Trash2 className="w-3.5 h-3.5" /></button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-
-                    {isInvestment && isExpanded && (
-                      <div className="border-t border-[var(--border-color)] bg-[var(--bg-inset)] px-4 pb-4">
-                        <div className="flex items-center justify-between py-3">
-                          <p className="text-xs font-semibold text-th-muted uppercase tracking-wider">Stock Positions</p>
-                          <div className="flex items-center gap-3">
-                            {stocks.length > 0 && (
-                              <span className={`text-xs font-semibold ${stocksPnL >= 0 ? 'text-[var(--text-positive)]' : 'text-[var(--text-negative)]'}`}>
-                                P&L: {stocksPnL >= 0 ? '+' : ''}{formatCurrency(stocksPnL)}
-                              </span>
-                            )}
-                            <button onClick={() => setShowStockModal({ accountId: acc.id, accountName: acc.name })} className="flex items-center gap-1 text-xs text-[var(--text-accent)] hover:text-[var(--text-accent)] font-medium">
-                              <Plus className="w-3.5 h-3.5" /> Add Position
-                            </button>
-                          </div>
-                        </div>
-                        {stocks.length > 0 ? (
-                          <div className="space-y-2">
-                            {stocks.map(stock => {
-                              const value = stock.shares * stock.currentPrice;
-                              const cost = stock.shares * stock.avgCostBasis;
-                              const pnl = value - cost;
-                              const pnlPercent = cost > 0 ? (pnl / cost) * 100 : 0;
-                              return (
-                                <div key={stock.id} className="flex items-center gap-3 p-3 rounded-xl bg-th-card border border-[var(--border-color)] group/stock">
-                                  <div className="w-9 h-9 rounded-lg bg-primary-500/10 flex items-center justify-center">
-                                    <span className="text-xs font-bold text-[var(--text-accent)]">{stock.ticker}</span>
-                                  </div>
-                                  <div className="flex-1 min-w-0">
-                                    <p className="text-xs font-semibold text-th-heading truncate">{stock.name}</p>
-                                    <p className="text-[10px] text-th-faint">{stock.shares} shares @ {formatCurrency(stock.avgCostBasis)}</p>
-                                  </div>
-                                  <div className="text-right">
-                                    <p className="text-xs font-bold text-th-heading">{formatCurrency(value)}</p>
-                                    <p className={`text-[10px] font-semibold ${pnl >= 0 ? 'text-[var(--text-positive)]' : 'text-[var(--text-negative)]'}`}>
-                                      {pnl >= 0 ? '+' : ''}{formatCurrency(pnl)} ({formatPercent(pnlPercent)})
-                                    </p>
-                                  </div>
-                                  <button onClick={() => { deleteStockHolding(stock.id); toast('Stock position removed'); }} className="p-1 rounded-lg text-th-faint hover:text-danger-400 hover:bg-danger-500/10 opacity-0 group-hover/stock:opacity-100 transition-all">
-                                    <Trash2 className="w-3 h-3" />
-                                  </button>
-                                </div>
-                              );
-                            })}
-                            <div className="flex items-center justify-between pt-2 px-1 text-xs text-th-muted border-t border-[var(--border-color)]">
-                              <span>Total ({stocks.length} positions)</span>
-                              <span className="font-semibold text-th-heading">{formatCurrency(stocksValue)}</span>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="text-center py-6 text-th-faint text-xs">
-                            <p>No positions yet.</p>
-                            <button onClick={() => setShowStockModal({ accountId: acc.id, accountName: acc.name })} className="mt-1 text-[var(--text-accent)] hover:underline">Add your first stock position</button>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+        ) : (
+          <>
+            {liquidAssets.length > 0 && (
+              <div className="mb-4">
+                <p className="text-xs font-semibold text-[var(--text-teal-label)] uppercase tracking-wider mb-3">Liquid Assets</p>
+                <div className="space-y-3">{liquidAssets.map(renderAsset)}</div>
+              </div>
+            )}
+            {illiquidAssets.length > 0 && (
+              <div>
+                <p className="text-xs font-semibold text-[var(--text-amber-label)] uppercase tracking-wider mb-3">Illiquid Assets</p>
+                <div className="space-y-3">{illiquidAssets.map(renderAsset)}</div>
+              </div>
+            )}
+            {assets.length === 0 && <p className="text-center text-th-faint py-8">No assets{viewLabel ? ` for ${viewLabel}` : ''} yet</p>}
+          </>
         )}
       </div>
 
@@ -458,12 +432,12 @@ export default function AccountsPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {debts.map(acc => (
               <div key={acc.id} className="flex items-center gap-3 p-4 rounded-2xl border border-danger-500/20 hover:border-danger-500/30 hover:shadow-[var(--shadow-card)] transition-all group">
-                <div className="w-12 h-12 rounded-2xl flex items-center justify-center text-xl" style={{ backgroundColor: acc.color + '18' }}>
+                <div className="w-12 h-12 rounded-2xl flex items-center justify-center text-xl shrink-0" style={{ backgroundColor: acc.color + '18' }}>
                   {acc.icon}
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-semibold text-th-heading truncate">{acc.name}</p>
-                  <div className="flex items-center gap-2 mt-0.5">
+                  <div className="flex flex-wrap items-center gap-2 mt-0.5">
                     <p className="text-xs text-th-faint">{acc.institution}</p>
                     {acc.interestRate !== undefined && (
                       <>
@@ -473,6 +447,7 @@ export default function AccountsPage() {
                         <span className="text-[10px] text-th-faint">{formatCurrency(acc.balance * acc.interestRate / 100)}/yr interest</span>
                       </>
                     )}
+                    <OwnerPill accountId={acc.id} owner={acc.owner} />
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -498,19 +473,20 @@ export default function AccountsPage() {
 
       {/* Monthly Balance Tracker */}
       <MonthlyBalanceTracker
-        accounts={accounts}
+        accounts={visibleAccounts}
         accountSnapshots={accountSnapshots}
         snapshotMonths={snapshotMonths}
         getAccountBalanceForMonth={getAccountBalanceForMonth}
         upsertAccountSnapshot={upsertAccountSnapshot}
       />
 
-      {showAddModal && <AddAccountModal onClose={() => setShowAddModal(false)} />}
+      {showAddModal && <AddAccountModal onClose={() => setShowAddModal(false)} defaultOwner={filter !== 'all' && filter !== 'joint' ? filter : undefined} />}
       {showStockModal && <AddStockModal onClose={() => setShowStockModal(null)} accountId={showStockModal.accountId} accountName={showStockModal.accountName} />}
       <UpgradeModal open={showUpgradeModal} onClose={() => setShowUpgradeModal(false)} feature="Unlimited accounts" />
     </div>
   );
 }
+
 
 function MonthlyBalanceTracker({ accounts, accountSnapshots, snapshotMonths, getAccountBalanceForMonth, upsertAccountSnapshot }: {
   accounts: Account[];

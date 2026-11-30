@@ -31,6 +31,12 @@ interface AppState {
   updateAccount: (id: string, updates: Partial<Account>) => Promise<void>;
   deleteAccount: (id: string) => Promise<void>;
 
+  // Household members (accounts can be owned by a person; no owner = joint)
+  householdMembers: string[];
+  addHouseholdMember: (name: string) => Promise<boolean>;
+  renameHouseholdMember: (oldName: string, newName: string) => Promise<boolean>;
+  removeHouseholdMember: (name: string) => Promise<boolean>;
+
   // Transaction actions
   addTransaction: (transaction: Omit<Transaction, 'id' | 'createdAt'>) => Promise<void>;
   updateTransaction: (id: string, updates: Partial<Omit<Transaction, 'id' | 'createdAt'>>) => Promise<void>;
@@ -149,6 +155,7 @@ function mapAccount(row: any): Account {
     icon: row.icon || '💰',
     isDebt: row.is_debt,
     interestRate: row.interest_rate ? Number(row.interest_rate) : undefined,
+    owner: row.owner || undefined,
     createdAt: row.created_at,
   };
 }
@@ -229,6 +236,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [defaultCategories, setDefaultCategories] = useState<Category[]>([]);
   const [userCategories, setUserCategories] = useState<Category[]>([]);
   const [hiddenCategoryIds, setHiddenCategoryIds] = useState<string[]>([]);
+  const [householdMembers, setHouseholdMembers] = useState<string[]>([]);
   const [selectedMonth, setSelectedMonth] = useState(getCurrentMonth());
   const [dividendYields, setDividendYields] = useState<Record<string, { annualDividendPerShare: number; yieldPercent: number }>>({});
 
@@ -244,6 +252,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setDefaultCategories([]);
       setUserCategories([]);
       setHiddenCategoryIds([]);
+      setHouseholdMembers([]);
       setLoading(false);
       return;
     }
@@ -260,7 +269,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         supabase.from('account_snapshots').select('*').eq('user_id', user!.id).order('month', { ascending: true }),
         supabase.from('default_categories').select('*').order('sort_order', { ascending: true }),
         supabase.from('user_categories').select('*').eq('user_id', user!.id).order('sort_order', { ascending: true }),
-        supabase.from('profiles').select('hidden_category_ids').eq('id', user!.id).single(),
+        supabase.from('profiles').select('hidden_category_ids, household_members').eq('id', user!.id).single(),
       ]);
 
       if (cancelled) return;
@@ -276,6 +285,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setDefaultCategories((defCatRes.data || []).map(mapCategory));
       setUserCategories((userCatRes.data || []).map(mapCategory));
       setHiddenCategoryIds(profileRes.data?.hidden_category_ids || []);
+      // Members list = saved list + any owner already on an account (keeps them in sync)
+      const savedMembers: string[] = profileRes.data?.household_members || [];
+      const ownersOnAccounts = (accRes.data || []).map((r: any) => r.owner).filter(Boolean) as string[];
+      setHouseholdMembers(Array.from(new Set([...savedMembers, ...ownersOnAccounts])));
 
       setLoading(false);
     }
@@ -379,6 +392,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       icon: account.icon,
       is_debt: account.isDebt,
       interest_rate: account.interestRate || null,
+      owner: account.owner || null,
     }).select().single();
     if (!error && data) setAccounts(prev => [mapAccount(data), ...prev]);
   }, [user, supabase]);
@@ -393,6 +407,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (updates.icon !== undefined) dbUpdates.icon = updates.icon;
     if (updates.isDebt !== undefined) dbUpdates.is_debt = updates.isDebt;
     if (updates.interestRate !== undefined) dbUpdates.interest_rate = updates.interestRate;
+    if ('owner' in updates) dbUpdates.owner = updates.owner || null;
     dbUpdates.updated_at = new Date().toISOString();
 
     const { error } = await supabase.from('accounts').update(dbUpdates).eq('id', id);
@@ -406,6 +421,41 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setStockHoldings(prev => prev.filter(s => s.accountId !== id));
     }
   }, [supabase]);
+
+  // === Household Members ===
+  const saveMembers = useCallback(async (next: string[]) => {
+    if (!user) return false;
+    const { error } = await supabase.from('profiles').update({ household_members: next }).eq('id', user.id);
+    if (error) return false;
+    setHouseholdMembers(next);
+    return true;
+  }, [user, supabase]);
+
+  const addHouseholdMember = useCallback(async (name: string) => {
+    const clean = name.trim();
+    if (!clean || householdMembers.some(m => m.toLowerCase() === clean.toLowerCase())) return false;
+    return saveMembers([...householdMembers, clean]);
+  }, [householdMembers, saveMembers]);
+
+  const renameHouseholdMember = useCallback(async (oldName: string, newName: string) => {
+    if (!user) return false;
+    const clean = newName.trim();
+    if (!clean || clean === oldName) return false;
+    if (householdMembers.some(m => m !== oldName && m.toLowerCase() === clean.toLowerCase())) return false;
+    const { error } = await supabase.from('accounts').update({ owner: clean }).eq('user_id', user.id).eq('owner', oldName);
+    if (error) return false;
+    setAccounts(prev => prev.map(a => a.owner === oldName ? { ...a, owner: clean } : a));
+    return saveMembers(householdMembers.map(m => m === oldName ? clean : m));
+  }, [user, supabase, householdMembers, saveMembers]);
+
+  const removeHouseholdMember = useCallback(async (name: string) => {
+    if (!user) return false;
+    // Their accounts are kept and move to Joint
+    const { error } = await supabase.from('accounts').update({ owner: null }).eq('user_id', user.id).eq('owner', name);
+    if (error) return false;
+    setAccounts(prev => prev.map(a => a.owner === name ? { ...a, owner: undefined } : a));
+    return saveMembers(householdMembers.filter(m => m !== name));
+  }, [user, supabase, householdMembers, saveMembers]);
 
   // === Transaction Actions ===
   const addTransaction = useCallback(async (transaction: Omit<Transaction, 'id' | 'createdAt'>) => {
@@ -886,6 +936,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       loading,
       accounts, transactions, cryptoHoldings, stockHoldings, netWorthHistory: effectiveNetWorthHistory,
       addAccount, updateAccount, deleteAccount,
+      householdMembers, addHouseholdMember, renameHouseholdMember, removeHouseholdMember,
       addTransaction, updateTransaction, deleteTransaction,
       defaultCategories, userCategories, hiddenCategoryIds,
       expenseCategories, incomeCategories,

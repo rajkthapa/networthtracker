@@ -8,6 +8,7 @@ export interface Account {
   icon: string;
   isDebt: boolean;
   interestRate?: number;
+  owner?: string; // household member name; undefined = joint / shared
   createdAt: string;
 }
 
