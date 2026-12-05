@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { LayoutDashboard, ArrowLeftRight, Landmark, TrendingUp, Bitcoin, LineChart, Flame, Upload, PanelLeft } from 'lucide-react';
+import { LayoutDashboard, ArrowLeftRight, Landmark, TrendingUp, Bitcoin, LineChart, Flame, Upload, PanelLeft, History } from 'lucide-react';
 import { useState } from 'react';
 import { PlanBadge } from '@/components/subscription/PlanBadge';
 
@@ -11,6 +11,7 @@ const navItems = [
   { href: '/transactions', label: 'Transactions', icon: ArrowLeftRight },
   { href: '/accounts', label: 'Accounts', icon: Landmark },
   { href: '/networth', label: 'Net Worth', icon: TrendingUp },
+  { href: '/history', label: 'History', icon: History },
   { href: '/crypto', label: 'Crypto', icon: Bitcoin },
   { href: '/stocks', label: 'Stocks', icon: LineChart },
   { href: '/fire', label: 'FIRE', icon: Flame },
