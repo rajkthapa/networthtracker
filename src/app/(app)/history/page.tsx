@@ -102,6 +102,15 @@ export default function HistoryPage() {
     return map;
   }, [accountSnapshots, activeYear]);
 
+  // A month only gets subtotals / net worth if account balances were entered for it.
+  // Otherwise a month with just crypto (auto-recorded or estimated) would read as
+  // "net worth = crypto" and look like a crash.
+  const monthHasAccounts = useMemo(() => {
+    const has = Array(12).fill(false) as boolean[];
+    byAccount.forEach(arr => arr.forEach((v, m) => { if (v !== null) has[m] = true; }));
+    return has;
+  }, [byAccount]);
+
   // December of the previous year, so January can show its change too
   const prevDec = useMemo(() => {
     const month = `${activeYear - 1}-12`;
@@ -187,12 +196,12 @@ export default function HistoryPage() {
         ...section,
         rows,
         accountIds: accs.map(a => a.id),
-        total: Array.from({ length: 12 }, (_, m) => sumMonth(rows, m)),
+        total: Array.from({ length: 12 }, (_, m) => (monthHasAccounts[m] ? sumMonth(rows, m) : null)),
         prevDecTotal,
       };
     }).filter(s => s.rows.length > 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [accounts, byAccount, prevDec, mode, showCrypto, cryptoValues, cryptoPrevDec, cryptoHoldings.length]);
+  }, [accounts, byAccount, monthHasAccounts, prevDec, mode, showCrypto, cryptoValues, cryptoPrevDec, cryptoHoldings.length]);
 
   const totals = useMemo(() => {
     const assetSecs = sections.filter(s => !s.isDebt);

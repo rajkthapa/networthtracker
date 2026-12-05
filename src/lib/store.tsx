@@ -715,10 +715,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       monthly.set(snap.month, entry);
     }
+    // Only add crypto to months that have account balances; a crypto-only month
+    // would otherwise plot as net worth = crypto.
     for (const c of cryptoSnapshots) {
-      const entry = monthly.get(c.month) || { assets: 0, debts: 0 };
-      entry.assets += c.value;
-      monthly.set(c.month, entry);
+      const entry = monthly.get(c.month);
+      if (entry) entry.assets += c.value;
     }
     return Array.from(monthly.entries())
       .sort(([a], [b]) => a.localeCompare(b))
