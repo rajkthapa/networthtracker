@@ -5,6 +5,7 @@ import { Plus, Trash2, TrendingUp, TrendingDown, Building2, Edit3, Check, X, Che
 import { useApp } from '@/lib/store';
 import { formatCurrency, formatPercent, ACCOUNT_TYPES, LIQUID_ACCOUNT_TYPES, INVESTMENT_ACCOUNT_TYPES } from '@/lib/utils';
 import type { Account, AccountSnapshot } from '@/lib/types';
+import type { CryptoSnapshot } from '@/lib/store';
 import { AddAccountModal } from '@/components/modals/AddAccountModal';
 import { AddStockModal } from '@/components/modals/AddStockModal';
 import { UpgradeModal } from '@/components/subscription/UpgradeModal';
@@ -22,7 +23,7 @@ function matchesOwner(a: Account, filter: OwnerFilter) {
 }
 
 export default function AccountsPage() {
-  const { accounts, totalAssets: allAssets, totalDebts: allDebts, netWorth: allNetWorth, totalCryptoValue, deleteAccount, updateAccount, getStocksByAccount, deleteStockHolding, refreshStockPrices, pricesLoading, accountSnapshots, upsertAccountSnapshot, getAccountBalanceForMonth, snapshotMonths, householdMembers } = useApp();
+  const { accounts, totalAssets: allAssets, totalDebts: allDebts, netWorth: allNetWorth, totalCryptoValue, deleteAccount, updateAccount, getStocksByAccount, deleteStockHolding, refreshStockPrices, pricesLoading, accountSnapshots, upsertAccountSnapshot, getAccountBalanceForMonth, snapshotMonths, householdMembers, cryptoSnapshots, upsertCryptoSnapshot, cryptoHoldings } = useApp();
   const { isPro } = useSubscription();
   const { toast } = useToast();
   const [showAddModal, setShowAddModal] = useState(false);
@@ -480,6 +481,9 @@ export default function AccountsPage() {
         upsertAccountSnapshot={upsertAccountSnapshot}
         householdMembers={householdMembers}
         groupByOwner={hasHousehold && isEveryone}
+        crypto={isEveryone && (cryptoHoldings.length > 0 || cryptoSnapshots.length > 0)
+          ? { snapshots: cryptoSnapshots, liveValue: totalCryptoValue, upsert: upsertCryptoSnapshot }
+          : null}
       />
 
       {showAddModal && <AddAccountModal onClose={() => setShowAddModal(false)} defaultOwner={filter !== 'all' && filter !== 'joint' ? filter : undefined} />}
@@ -490,7 +494,10 @@ export default function AccountsPage() {
 }
 
 
-function MonthlyBalanceTracker({ accounts, accountSnapshots, snapshotMonths, getAccountBalanceForMonth, upsertAccountSnapshot, householdMembers, groupByOwner }: {
+const CRYPTO_ROW = '__crypto';
+
+function MonthlyBalanceTracker({ accounts, accountSnapshots, snapshotMonths, getAccountBalanceForMonth, upsertAccountSnapshot, householdMembers, groupByOwner, crypto }: {
+  crypto: { snapshots: CryptoSnapshot[]; liveValue: number; upsert: (month: string, value: number) => Promise<void> } | null;
   householdMembers: string[];
   groupByOwner: boolean;
   accounts: Account[];
@@ -532,10 +539,15 @@ function MonthlyBalanceTracker({ accounts, accountSnapshots, snapshotMonths, get
   const saveEdit = async (accountId: string) => {
     const val = parseFloat(editValue);
     if (!isNaN(val)) {
-      await upsertAccountSnapshot(accountId, selectedSnapMonth, val);
+      if (accountId === CRYPTO_ROW) await crypto?.upsert(selectedSnapMonth, val);
+      else await upsertAccountSnapshot(accountId, selectedSnapMonth, val);
     }
     setEditingCell(null);
   };
+
+  // Crypto is not an account: its monthly value lives in crypto_snapshots
+  const cryptoFor = (month: string | null) => (month && crypto ? crypto.snapshots.find(c => c.month === month) ?? null : null);
+  const cryptoBalance = (month: string | null) => cryptoFor(month)?.value ?? null;
 
   const handleAddMonth = () => {
     if (newMonth && !allMonths.includes(newMonth)) {
@@ -574,7 +586,7 @@ function MonthlyBalanceTracker({ accounts, accountSnapshots, snapshotMonths, get
   const monthAssetTotal = assetAccounts.reduce((sum, acc) => {
     const bal = getAccountBalanceForMonth(acc.id, selectedSnapMonth);
     return sum + (bal ?? 0);
-  }, 0);
+  }, 0) + (cryptoBalance(selectedSnapMonth) ?? 0);
   const monthDebtTotal = debtAccounts.reduce((sum, acc) => {
     const bal = getAccountBalanceForMonth(acc.id, selectedSnapMonth);
     return sum + (bal ?? 0);
@@ -591,7 +603,7 @@ function MonthlyBalanceTracker({ accounts, accountSnapshots, snapshotMonths, get
   const prevAssetTotal = prevMonth ? assetAccounts.reduce((sum, acc) => {
     const bal = getAccountBalanceForMonth(acc.id, prevMonth);
     return sum + (bal ?? 0);
-  }, 0) : null;
+  }, 0) + (cryptoBalance(prevMonth) ?? 0) : null;
   const prevDebtTotal = prevMonth ? debtAccounts.reduce((sum, acc) => {
     const bal = getAccountBalanceForMonth(acc.id, prevMonth);
     return sum + (bal ?? 0);
@@ -663,6 +675,63 @@ function MonthlyBalanceTracker({ accounts, accountSnapshots, snapshotMonths, get
             </button>
           )}
         </td>
+      </tr>
+    );
+  };
+
+  const renderCryptoRow = () => {
+    if (!crypto) return null;
+    const snap = cryptoFor(selectedSnapMonth);
+    const bal = snap?.value ?? null;
+    const prevBal = cryptoBalance(prevMonth);
+    const change = bal !== null && prevBal !== null ? bal - prevBal : null;
+    const isCurrent = selectedSnapMonth === currentMonthStr;
+    const tag = snap?.source === 'estimated' ? 'estimated' : snap?.source === 'auto' ? 'auto from live prices' : null;
+    return (
+      <tr key={CRYPTO_ROW} className="border-b border-[var(--border-color)] group">
+        <td className="py-3 px-2">
+          <div className="flex items-center gap-2">
+            <span className="text-base">₿</span>
+            <span className="text-sm font-medium text-th-heading">Crypto</span>
+            {tag && <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-[var(--bg-hover)] text-th-faint" title={snap?.note}>{tag}</span>}
+          </div>
+        </td>
+        <td className="py-3 px-2 text-right">
+          {editingCell === CRYPTO_ROW ? (
+            <div className="flex items-center justify-end gap-1">
+              <input
+                type="number"
+                value={editValue}
+                onChange={e => setEditValue(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') saveEdit(CRYPTO_ROW); if (e.key === 'Escape') setEditingCell(null); }}
+                className="input-field w-32 py-1 text-sm text-right"
+                autoFocus
+              />
+              <button onClick={() => saveEdit(CRYPTO_ROW)} className="p-1 rounded text-[var(--text-positive)] hover:bg-[var(--bg-positive-subtle)]"><Check className="w-3.5 h-3.5" /></button>
+              <button onClick={() => setEditingCell(null)} className="p-1 rounded text-th-faint hover:bg-[var(--bg-hover)]"><X className="w-3.5 h-3.5" /></button>
+            </div>
+          ) : (
+            <button
+              onClick={() => { setEditingCell(CRYPTO_ROW); setEditValue(bal !== null && snap?.source !== 'estimated' ? String(bal) : (isCurrent && bal === null ? String(Math.round(crypto.liveValue)) : '')); }}
+              className={`text-sm font-semibold num cursor-pointer hover:underline ${bal === null ? 'text-th-faint italic' : snap?.source === 'estimated' ? 'text-th-muted italic' : 'text-th-heading'}`}
+              title={snap?.note}
+            >
+              {bal !== null ? formatCurrency(bal) : 'Add balance'}
+            </button>
+          )}
+        </td>
+        {prevMonth && (
+          <td className="py-3 px-2 text-right">
+            {change !== null ? (
+              <span className={`text-xs font-semibold num ${change >= 0 ? 'text-[var(--text-positive)]' : 'text-[var(--text-negative)]'}`}>
+                {change >= 0 ? '+' : ''}{formatCurrency(change)}
+              </span>
+            ) : (
+              <span className="text-xs text-th-faint">—</span>
+            )}
+          </td>
+        )}
+        <td className="py-3 px-2 text-right" />
       </tr>
     );
   };
@@ -805,6 +874,7 @@ function MonthlyBalanceTracker({ accounts, accountSnapshots, snapshotMonths, get
                       );
                     })
                   : sec.list.map(acc => renderRow(acc, false))}
+                {sec.key === 'assets' && renderCryptoRow()}
               </Fragment>
             ))}
           </tbody>

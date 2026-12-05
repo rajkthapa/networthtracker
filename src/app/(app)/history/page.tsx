@@ -103,6 +103,14 @@ export default function HistoryPage() {
     }
     return arr;
   }, [cryptoSnapshots, activeYear, totalCryptoValue]);
+  const cryptoMeta = useMemo(() => {
+    const arr: { source: string; note?: string }[] = Array.from({ length: 12 }, () => ({ source: 'live' }));
+    for (const c of cryptoSnapshots) {
+      if (c.month.startsWith(`${activeYear}-`)) arr[Number(c.month.slice(5, 7)) - 1] = { source: c.source, note: c.note };
+    }
+    return arr;
+  }, [cryptoSnapshots, activeYear]);
+  const hasEstimates = cryptoMeta.some((m, i) => m.source === 'estimated' && cryptoValues[i] !== null);
   const cryptoPrevDec = cryptoSnapshots.find(c => c.month === `${activeYear - 1}-12`)?.value ?? null;
   const showCrypto = cryptoHoldings.length > 0 || cryptoSnapshots.length > 0;
 
@@ -327,6 +335,7 @@ export default function HistoryPage() {
                       chartKeys={activeChartKeys}
                       onToggle={toggleChart}
                       cryptoPrevDec={cryptoPrevDec}
+                      cryptoMeta={cryptoMeta}
                       onEditCrypto={(m, v) => upsertCryptoSnapshot(`${activeYear}-${String(m + 1).padStart(2, '0')}`, v)}
                     />
                   ))}
@@ -336,6 +345,11 @@ export default function HistoryPage() {
                 </tbody>
               </table>
             </div>
+            {hasEstimates && (
+              <p className="px-4 py-3 text-[11px] text-th-faint border-t border-[var(--border-color)]">
+                <span className="italic">est.</span> = crypto estimated from each month&apos;s closing coin prices (top 10 holdings × current quantities; smaller coins moved by the same %). Hover a cell for details, click to replace it with your real balance.
+              </p>
+            )}
           </div>
         </>
       )}
@@ -427,7 +441,14 @@ function rowCells(values: (number | null)[], seed: number | null, showChange: bo
   });
 }
 
-function EditableCryptoCell({ value, prev, showChange, onSave }: { value: number | null; prev: number | null; showChange: boolean; onSave: (v: number) => Promise<void> }) {
+const SOURCE_LABEL: Record<string, string> = {
+  manual: 'Entered manually',
+  auto: 'Recorded automatically from live prices',
+  estimated: 'Estimated from historical coin prices',
+  live: 'Live value (not recorded yet this month)',
+};
+
+function EditableCryptoCell({ value, prev, showChange, meta, onSave }: { value: number | null; prev: number | null; showChange: boolean; meta: { source: string; note?: string }; onSave: (v: number) => Promise<void> }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   if (editing) {
@@ -451,18 +472,23 @@ function EditableCryptoCell({ value, prev, showChange, onSave }: { value: number
     );
   }
   const cell = <Cell value={value} prev={prev} showChange={showChange} />;
+  const estimated = value !== null && meta.source === 'estimated';
+  const title = value === null
+    ? 'Click to enter this month\'s crypto balance'
+    : `${SOURCE_LABEL[meta.source] ?? meta.source}${meta.note ? `\n\n${meta.note}` : ''}\n\nClick to replace with your actual balance`;
   return (
     <td
-      className="p-0 cursor-text hover:outline hover:outline-1 hover:outline-[var(--border-strong)] rounded"
-      title="Click to edit this month's crypto value"
-      onClick={e => { e.stopPropagation(); setDraft(value !== null ? String(Math.round(value)) : ''); setEditing(true); }}
+      className={`p-0 cursor-text hover:outline hover:outline-1 hover:outline-[var(--border-strong)] rounded ${estimated ? 'bg-[var(--bg-hover)]' : ''}`}
+      title={title}
+      onClick={e => { e.stopPropagation(); setDraft(value !== null && !estimated ? String(Math.round(value)) : ''); setEditing(true); }}
     >
-      <table className="w-full"><tbody><tr>{cell}</tr></tbody></table>
+      <table className={`w-full ${estimated ? 'italic opacity-75' : ''}`}><tbody><tr>{cell}</tr></tbody></table>
+      {estimated && <div className="text-[9px] text-right pr-3 -mt-1 pb-1 text-th-faint not-italic">est.</div>}
     </td>
   );
 }
 
-function SectionRows({ section, prevDec, mode, accounts, showChange, chartKeys, onToggle, cryptoPrevDec, onEditCrypto }: {
+function SectionRows({ section, prevDec, mode, accounts, showChange, chartKeys, onToggle, cryptoPrevDec, cryptoMeta, onEditCrypto }: {
   section: { id: string; label: string; isDebt: boolean; rows: Row[]; total: (number | null)[]; prevDecTotal: number | null; accountIds: string[] };
   prevDec: Map<string, number>;
   mode: Mode;
@@ -471,6 +497,7 @@ function SectionRows({ section, prevDec, mode, accounts, showChange, chartKeys, 
   chartKeys: string[];
   onToggle: (key: string) => void;
   cryptoPrevDec: number | null;
+  cryptoMeta: { source: string; note?: string }[];
   onEditCrypto: (monthIdx: number, value: number) => Promise<void>;
 }) {
   const seedFor = (row: Row): number | null => {
@@ -515,7 +542,7 @@ function SectionRows({ section, prevDec, mode, accounts, showChange, chartKeys, 
               ? (() => {
                   let prev = seedFor(row);
                   return row.values.map((v, m) => {
-                    const el = <EditableCryptoCell key={m} value={v} prev={prev} showChange={showChange} onSave={val => onEditCrypto(m, val)} />;
+                    const el = <EditableCryptoCell key={m} value={v} prev={prev} showChange={showChange} meta={cryptoMeta[m]} onSave={val => onEditCrypto(m, val)} />;
                     if (v !== null) prev = v;
                     return el;
                   });
