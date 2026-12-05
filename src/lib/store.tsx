@@ -120,6 +120,10 @@ interface AppState {
   upsertAccountSnapshot: (accountId: string, month: string, balance: number) => Promise<void>;
   getAccountBalanceForMonth: (accountId: string, month: string) => number | null;
   snapshotMonths: string[];
+
+  // Crypto portfolio value per month (crypto isn't an account, so it has its own history)
+  cryptoSnapshots: { month: string; value: number }[];
+  upsertCryptoSnapshot: (month: string, value: number) => Promise<void>;
 }
 
 const AppContext = createContext<AppState | null>(null);
@@ -233,6 +237,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [stockHoldings, setStockHoldings] = useState<StockHolding[]>([]);
   const [netWorthHistory, setNetWorthHistory] = useState<NetWorthSnapshot[]>([]);
   const [accountSnapshots, setAccountSnapshots] = useState<AccountSnapshot[]>([]);
+  const [cryptoSnapshots, setCryptoSnapshots] = useState<{ month: string; value: number }[]>([]);
   const [defaultCategories, setDefaultCategories] = useState<Category[]>([]);
   const [userCategories, setUserCategories] = useState<Category[]>([]);
   const [hiddenCategoryIds, setHiddenCategoryIds] = useState<string[]>([]);
@@ -249,6 +254,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setStockHoldings([]);
       setNetWorthHistory([]);
       setAccountSnapshots([]);
+      setCryptoSnapshots([]);
       setDefaultCategories([]);
       setUserCategories([]);
       setHiddenCategoryIds([]);
@@ -260,7 +266,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     async function fetchAll() {
       setLoading(true);
-      const [accRes, txnRes, cryptoRes, stockRes, snapRes, accSnapRes, defCatRes, userCatRes, profileRes] = await Promise.all([
+      const [accRes, txnRes, cryptoRes, stockRes, snapRes, accSnapRes, defCatRes, userCatRes, profileRes, cryptoSnapRes] = await Promise.all([
         supabase.from('accounts').select('*').eq('user_id', user!.id).order('created_at', { ascending: false }),
         supabase.from('transactions').select('*').eq('user_id', user!.id).order('date', { ascending: false }),
         supabase.from('crypto_holdings').select('*').eq('user_id', user!.id),
@@ -270,6 +276,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         supabase.from('default_categories').select('*').order('sort_order', { ascending: true }),
         supabase.from('user_categories').select('*').eq('user_id', user!.id).order('sort_order', { ascending: true }),
         supabase.from('profiles').select('hidden_category_ids, household_members').eq('id', user!.id).single(),
+        supabase.from('crypto_snapshots').select('month, value').eq('user_id', user!.id).order('month', { ascending: true }),
       ]);
 
       if (cancelled) return;
@@ -282,6 +289,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setAccountSnapshots((accSnapRes.data || []).map((r: any) => ({
         id: r.id, accountId: r.account_id, month: r.month, balance: Number(r.balance),
       })));
+      setCryptoSnapshots((cryptoSnapRes.data || []).map((r: any) => ({ month: r.month, value: Number(r.value) })));
       setDefaultCategories((defCatRes.data || []).map(mapCategory));
       setUserCategories((userCatRes.data || []).map(mapCategory));
       setHiddenCategoryIds(profileRes.data?.hidden_category_ids || []);
@@ -675,14 +683,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return snap ? snap.balance : null;
   }, [accountSnapshots]);
 
+  const upsertCryptoSnapshot = useCallback(async (month: string, value: number) => {
+    if (!user) return;
+    const { error } = await supabase.from('crypto_snapshots').upsert({
+      user_id: user.id, month, value, updated_at: new Date().toISOString(),
+    }, { onConflict: 'user_id,month' });
+    if (!error) {
+      setCryptoSnapshots(prev => [...prev.filter(s => s.month !== month), { month, value }].sort((a, b) => a.month.localeCompare(b.month)));
+    }
+  }, [user, supabase]);
+
   const snapshotMonths = useMemo(() => {
-    const set = new Set(accountSnapshots.map(s => s.month));
+    const set = new Set([...accountSnapshots.map(s => s.month), ...cryptoSnapshots.map(s => s.month)]);
     return Array.from(set).sort().reverse();
-  }, [accountSnapshots]);
+  }, [accountSnapshots, cryptoSnapshots]);
 
   // === Derived Net Worth History from Account Snapshots ===
   const derivedNetWorthHistory = useMemo(() => {
-    if (accountSnapshots.length === 0) return [];
+    if (accountSnapshots.length === 0 && cryptoSnapshots.length === 0) return [];
     const accountDebtMap = new Map(accounts.map(a => [a.id, a.isDebt]));
     const monthly = new Map<string, { assets: number; debts: number }>();
     for (const snap of accountSnapshots) {
@@ -695,6 +713,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       monthly.set(snap.month, entry);
     }
+    for (const c of cryptoSnapshots) {
+      const entry = monthly.get(c.month) || { assets: 0, debts: 0 };
+      entry.assets += c.value;
+      monthly.set(c.month, entry);
+    }
     return Array.from(monthly.entries())
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([month, { assets, debts }]) => ({
@@ -703,7 +726,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         totalDebts: debts,
         netWorth: assets - debts,
       }));
-  }, [accountSnapshots, accounts]);
+  }, [accountSnapshots, cryptoSnapshots, accounts]);
 
   const effectiveNetWorthHistory = useMemo(() => {
     if (netWorthHistory.length > 0) {
@@ -797,6 +820,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         total_debts: totalDebts,
         net_worth: netWorth,
       }, { onConflict: 'user_id,date' }).select().single();
+      if (cryptoHoldings.length > 0 && totalCryptoValue > 0) {
+        await upsertCryptoSnapshot(currentMonth, Math.round(totalCryptoValue * 100) / 100);
+      }
       if (!error && data) {
         const mapped = mapSnapshot(data);
         setNetWorthHistory(prev => {
@@ -805,7 +831,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         });
       }
     })();
-  }, [loading, pricesReady, user, accounts.length, totalAssets, totalDebts, netWorth, supabase]);
+  }, [loading, pricesReady, user, accounts.length, totalAssets, totalDebts, netWorth, supabase, cryptoHoldings.length, totalCryptoValue, upsertCryptoSnapshot]);
 
   const availableMonths = useMemo(() => {
     const set = new Set(transactions.map(t => t.date.slice(0, 7)));
@@ -956,6 +982,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       dividendYields, refreshDividendYields,
       projectedAnnualDividendIncome, projectedMonthlyDividendIncome, projectedDailyDividendIncome, projectedHourlyDividendIncome, dividendByHolding,
       accountSnapshots, upsertAccountSnapshot, getAccountBalanceForMonth, snapshotMonths,
+      cryptoSnapshots, upsertCryptoSnapshot,
     }}>
       {children}
     </AppContext.Provider>

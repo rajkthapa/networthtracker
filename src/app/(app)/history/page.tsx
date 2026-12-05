@@ -8,6 +8,8 @@ import { useApp } from '@/lib/store';
 import { formatCurrency, formatPercent, ACCOUNT_TYPES, DEBT_TYPES } from '@/lib/utils';
 import type { Account } from '@/lib/types';
 
+const CRYPTO_KEY = 'crypto';
+
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 // Same buckets as the budget spreadsheet: Investments / Banks / Assets / Debts
@@ -50,7 +52,7 @@ const firstLast = (values: (number | null)[]) => {
 };
 
 export default function HistoryPage() {
-  const { accounts, accountSnapshots, snapshotMonths, loading } = useApp();
+  const { accounts, accountSnapshots, snapshotMonths, loading, cryptoHoldings, cryptoSnapshots, totalCryptoValue, upsertCryptoSnapshot } = useApp();
 
   const years = useMemo(() => {
     const set = new Set(snapshotMonths.map(m => Number(m.slice(0, 4))));
@@ -88,6 +90,22 @@ export default function HistoryPage() {
     return map;
   }, [accountSnapshots, activeYear]);
 
+  // Crypto isn't an account: it comes from its own monthly snapshots. The current
+  // month falls back to the live portfolio value until it's been recorded.
+  const cryptoValues = useMemo(() => {
+    const arr: (number | null)[] = Array(12).fill(null);
+    for (const c of cryptoSnapshots) {
+      if (c.month.startsWith(`${activeYear}-`)) arr[Number(c.month.slice(5, 7)) - 1] = c.value;
+    }
+    const now = new Date();
+    if (now.getFullYear() === activeYear && arr[now.getMonth()] === null && totalCryptoValue > 0) {
+      arr[now.getMonth()] = totalCryptoValue;
+    }
+    return arr;
+  }, [cryptoSnapshots, activeYear, totalCryptoValue]);
+  const cryptoPrevDec = cryptoSnapshots.find(c => c.month === `${activeYear - 1}-12`)?.value ?? null;
+  const showCrypto = cryptoHoldings.length > 0 || cryptoSnapshots.length > 0;
+
   const sectionOf = (a: Account) =>
     SECTIONS.find(s => s.isDebt === a.isDebt && (s.types === null || s.types.includes(a.type)))!;
 
@@ -122,9 +140,21 @@ export default function HistoryPage() {
           };
         });
       }
+      if (section.id === 'investments' && showCrypto) {
+        rows.push({
+          key: CRYPTO_KEY,
+          label: 'Crypto',
+          sub: `${cryptoHoldings.length} coin${cryptoHoldings.length === 1 ? '' : 's'} · click a month to edit`,
+          icon: '₿',
+          color: '#f7931a',
+          values: cryptoValues,
+          isDebt: false,
+        });
+      }
       // Biggest first, by latest filled value
       rows.sort((a, b) => (firstLast(b.values)?.last.v ?? -Infinity) - (firstLast(a.values)?.last.v ?? -Infinity));
-      const prevDecTotal = accs.reduce<number | null>((t, a) => (prevDec.has(a.id) ? (t ?? 0) + prevDec.get(a.id)! : t), null);
+      let prevDecTotal = accs.reduce<number | null>((t, a) => (prevDec.has(a.id) ? (t ?? 0) + prevDec.get(a.id)! : t), null);
+      if (section.id === 'investments' && showCrypto && cryptoPrevDec !== null) prevDecTotal = (prevDecTotal ?? 0) + cryptoPrevDec;
       return {
         ...section,
         rows,
@@ -134,7 +164,7 @@ export default function HistoryPage() {
       };
     }).filter(s => s.rows.length > 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [accounts, byAccount, prevDec, mode]);
+  }, [accounts, byAccount, prevDec, mode, showCrypto, cryptoValues, cryptoPrevDec, cryptoHoldings.length]);
 
   const totals = useMemo(() => {
     const assetSecs = sections.filter(s => !s.isDebt);
@@ -296,6 +326,8 @@ export default function HistoryPage() {
                       showChange={showChange}
                       chartKeys={activeChartKeys}
                       onToggle={toggleChart}
+                      cryptoPrevDec={cryptoPrevDec}
+                      onEditCrypto={(m, v) => upsertCryptoSnapshot(`${activeYear}-${String(m + 1).padStart(2, '0')}`, v)}
                     />
                   ))}
                   <TotalRow label="Total Assets" values={totals.assets} chartKey="__assets" showChange={showChange} chartKeys={activeChartKeys} onToggle={toggleChart} />
@@ -395,7 +427,42 @@ function rowCells(values: (number | null)[], seed: number | null, showChange: bo
   });
 }
 
-function SectionRows({ section, prevDec, mode, accounts, showChange, chartKeys, onToggle }: {
+function EditableCryptoCell({ value, prev, showChange, onSave }: { value: number | null; prev: number | null; showChange: boolean; onSave: (v: number) => Promise<void> }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  if (editing) {
+    const commit = async () => {
+      const v = parseFloat(draft.replace(/[$,\s]/g, ''));
+      if (!isNaN(v) && v >= 0 && v !== value) await onSave(v);
+      setEditing(false);
+    };
+    return (
+      <td className="px-1 py-1" onClick={e => e.stopPropagation()}>
+        <input
+          autoFocus
+          inputMode="decimal"
+          value={draft}
+          onChange={e => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={e => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') setEditing(false); }}
+          className="w-24 text-right num text-sm rounded-lg border border-primary-500 bg-th-card px-2 py-1 outline-none"
+        />
+      </td>
+    );
+  }
+  const cell = <Cell value={value} prev={prev} showChange={showChange} />;
+  return (
+    <td
+      className="p-0 cursor-text hover:outline hover:outline-1 hover:outline-[var(--border-strong)] rounded"
+      title="Click to edit this month's crypto value"
+      onClick={e => { e.stopPropagation(); setDraft(value !== null ? String(Math.round(value)) : ''); setEditing(true); }}
+    >
+      <table className="w-full"><tbody><tr>{cell}</tr></tbody></table>
+    </td>
+  );
+}
+
+function SectionRows({ section, prevDec, mode, accounts, showChange, chartKeys, onToggle, cryptoPrevDec, onEditCrypto }: {
   section: { id: string; label: string; isDebt: boolean; rows: Row[]; total: (number | null)[]; prevDecTotal: number | null; accountIds: string[] };
   prevDec: Map<string, number>;
   mode: Mode;
@@ -403,8 +470,11 @@ function SectionRows({ section, prevDec, mode, accounts, showChange, chartKeys, 
   showChange: boolean;
   chartKeys: string[];
   onToggle: (key: string) => void;
+  cryptoPrevDec: number | null;
+  onEditCrypto: (monthIdx: number, value: number) => Promise<void>;
 }) {
   const seedFor = (row: Row): number | null => {
+    if (row.key === CRYPTO_KEY) return cryptoPrevDec;
     if (mode === 'account') return prevDec.get(row.key) ?? null;
     const type = row.key.slice(5);
     const ids = accounts.filter(a => a.type === type && a.isDebt === section.isDebt).map(a => a.id);
@@ -441,7 +511,16 @@ function SectionRows({ section, prevDec, mode, accounts, showChange, chartKeys, 
                 </div>
               </div>
             </td>
-            {rowCells(row.values, seedFor(row), showChange, row.isDebt)}
+            {row.key === CRYPTO_KEY
+              ? (() => {
+                  let prev = seedFor(row);
+                  return row.values.map((v, m) => {
+                    const el = <EditableCryptoCell key={m} value={v} prev={prev} showChange={showChange} onSave={val => onEditCrypto(m, val)} />;
+                    if (v !== null) prev = v;
+                    return el;
+                  });
+                })()
+              : rowCells(row.values, seedFor(row), showChange, row.isDebt)}
             <YearChange values={row.values} invert={row.isDebt} />
           </tr>
         );
