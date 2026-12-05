@@ -1,14 +1,21 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 import { ChevronLeft, ChevronRight, History as HistoryIcon } from 'lucide-react';
 import { useApp } from '@/lib/store';
-import { formatCurrency, formatPercent, ACCOUNT_TYPES, DEBT_TYPES } from '@/lib/utils';
+import { formatCurrency, formatPercent, ACCOUNT_TYPES, DEBT_TYPES, ILLIQUID_ACCOUNT_TYPES } from '@/lib/utils';
 import type { Account } from '@/lib/types';
 
 const CRYPTO_KEY = 'crypto';
+
+// Loans secured by illiquid assets leave with them (home -> mortgage, car -> auto loan),
+// so "liquid only" matches the sheet's Liquid figure: investments + banks.
+const SECURED_DEBT_TYPES = ['mortgage_debt', 'auto_loan'];
+const isIlliquid = (a: Account) =>
+  a.isDebt ? SECURED_DEBT_TYPES.includes(a.type) : ILLIQUID_ACCOUNT_TYPES.includes(a.type);
+const LIQUID_PREF_KEY = 'history:liquidOnly';
 
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -52,7 +59,7 @@ const firstLast = (values: (number | null)[]) => {
 };
 
 export default function HistoryPage() {
-  const { accounts, accountSnapshots, snapshotMonths, loading, cryptoHoldings, cryptoSnapshots, totalCryptoValue, upsertCryptoSnapshot } = useApp();
+  const { accounts: allAccounts, accountSnapshots, snapshotMonths, loading, cryptoHoldings, cryptoSnapshots, totalCryptoValue, upsertCryptoSnapshot } = useApp();
 
   const years = useMemo(() => {
     const set = new Set(snapshotMonths.map(m => Number(m.slice(0, 4))));
@@ -65,6 +72,19 @@ export default function HistoryPage() {
   const activeYear = year ?? latestDataYear;
   const [mode, setMode] = useState<Mode>('type');
   const [showChange, setShowChange] = useState(false);
+  const [liquidOnly, setLiquidOnlyState] = useState(false);
+  useEffect(() => {
+    try { setLiquidOnlyState(localStorage.getItem(LIQUID_PREF_KEY) === '1'); } catch {}
+  }, []);
+  const setLiquidOnly = (v: boolean) => {
+    setLiquidOnlyState(v);
+    try { localStorage.setItem(LIQUID_PREF_KEY, v ? '1' : '0'); } catch {}
+  };
+  const accounts = useMemo(
+    () => (liquidOnly ? allAccounts.filter(a => !isIlliquid(a)) : allAccounts),
+    [allAccounts, liquidOnly],
+  );
+  const hiddenNames = liquidOnly ? allAccounts.filter(isIlliquid).map(a => a.name) : [];
   const [chartKeys, setChartKeys] = useState<string[]>(['__networth']);
 
   // balance lookup: accountId -> month index -> balance (for active year)
@@ -220,6 +240,11 @@ export default function HistoryPage() {
         <div>
           <h1 className="page-header">History</h1>
           <p className="text-sm text-th-muted mt-1">Every balance, month by month. Click a row to plot it.</p>
+          {liquidOnly && hiddenNames.length > 0 && (
+            <p className="text-xs text-th-faint mt-1" title={hiddenNames.join(', ')}>
+              Liquid only: hiding {hiddenNames.length} illiquid item{hiddenNames.length === 1 ? '' : 's'} (homes, cars and their mortgage / car loans).
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center rounded-xl border border-[var(--border-color)] bg-th-card">
@@ -253,6 +278,11 @@ export default function HistoryPage() {
             options={[{ value: 'type', label: 'By type' }, { value: 'account', label: 'By account' }]}
           />
           <Segmented
+            value={liquidOnly ? 'liquid' : 'all'}
+            onChange={v => setLiquidOnly(v === 'liquid')}
+            options={[{ value: 'all', label: 'All assets' }, { value: 'liquid', label: 'Liquid only' }]}
+          />
+          <Segmented
             value={showChange ? 'change' : 'balance'}
             onChange={v => setShowChange(v === 'change')}
             options={[{ value: 'balance', label: 'Balances' }, { value: 'change', label: 'Change' }]}
@@ -272,7 +302,7 @@ export default function HistoryPage() {
         <>
           {/* Year summary */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <YearStat label="Net Worth" values={totals.netWorth} />
+            <YearStat label={liquidOnly ? 'Liquid Net Worth' : 'Net Worth'} values={totals.netWorth} />
             <YearStat label="Assets" values={totals.assets} />
             <YearStat label="Debts" values={totals.debts} invert />
             {sections.filter(s => s.id === 'investments').map(s => (
@@ -341,7 +371,7 @@ export default function HistoryPage() {
                   ))}
                   <TotalRow label="Total Assets" values={totals.assets} chartKey="__assets" showChange={showChange} chartKeys={activeChartKeys} onToggle={toggleChart} />
                   <TotalRow label="Total Debts" values={totals.debts} chartKey="__debts" showChange={showChange} chartKeys={activeChartKeys} onToggle={toggleChart} invert />
-                  <TotalRow label="Net Worth" values={totals.netWorth} chartKey="__networth" showChange={showChange} chartKeys={activeChartKeys} onToggle={toggleChart} strong />
+                  <TotalRow label={liquidOnly ? 'Liquid Net Worth' : 'Net Worth'} values={totals.netWorth} chartKey="__networth" showChange={showChange} chartKeys={activeChartKeys} onToggle={toggleChart} strong />
                 </tbody>
               </table>
             </div>
