@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS crypto_holdings (
   current_price NUMERIC DEFAULT 0,
   price_change_24h DECIMAL(10,4) DEFAULT 0,
   coingecko_id TEXT,
+  is_favorite BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );

@@ -34,6 +34,7 @@ export interface CryptoHolding {
   priceChange24h: number;
   image?: string;
   coingeckoId?: string;
+  isFavorite?: boolean;
 }
 
 export interface StockHolding {

@@ -5,7 +5,7 @@ import { useApp } from '@/lib/store';
 import { useToast } from '@/lib/toast-context';
 import { formatCurrency, formatPrice, formatPercent } from '@/lib/utils';
 import { CryptoHolding } from '@/lib/types';
-import { TrendingUp, TrendingDown, ArrowUpRight, ArrowDownRight, RefreshCcw, Bitcoin, Plus, Trash2, Pencil, ChevronUp, ChevronDown } from 'lucide-react';
+import { TrendingUp, TrendingDown, ArrowUpRight, ArrowDownRight, RefreshCcw, Bitcoin, Plus, Trash2, Pencil, ChevronUp, ChevronDown, Star } from 'lucide-react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import { AddCryptoModal } from '@/components/modals/AddCryptoModal';
 import { EditCryptoModal } from '@/components/modals/EditCryptoModal';
@@ -18,10 +18,10 @@ const CRYPTO_ICONS: Record<string, string> = {
   BTC: '₿', ETH: 'Ξ', SOL: '◎', ADA: '₳', LINK: '⬡', DOT: '●',
 };
 
-type SortKey = 'symbol' | 'price' | 'change24h' | 'quantity' | 'value' | 'pnl' | 'pnlPercent';
+type SortKey = 'favorite' | 'symbol' | 'price' | 'change24h' | 'quantity' | 'value' | 'pnl' | 'pnlPercent';
 
 export default function CryptoPage() {
-  const { cryptoHoldings, deleteCryptoHolding, refreshCryptoPrices, pricesLoading } = useApp();
+  const { cryptoHoldings, deleteCryptoHolding, updateCryptoHolding, refreshCryptoPrices, pricesLoading } = useApp();
   const { toast } = useToast();
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingHolding, setEditingHolding] = useState<CryptoHolding | null>(null);
@@ -73,6 +73,11 @@ export default function CryptoPage() {
     arr.sort((a, b) => {
       let cmp = 0;
       switch (sortKey) {
+        // Favorites stay ordered by value (largest first) in both directions
+        case 'favorite':
+          cmp = Number(!!a.isFavorite) - Number(!!b.isFavorite);
+          if (cmp === 0) return b.value - a.value;
+          break;
         case 'symbol': cmp = a.symbol.localeCompare(b.symbol); break;
         case 'price': cmp = a.currentPrice - b.currentPrice; break;
         case 'change24h': cmp = a.priceChange24h - b.priceChange24h; break;
@@ -180,6 +185,15 @@ export default function CryptoPage() {
               <thead>
                 <tr className="border-b border-[var(--border-color)]">
                   <th className="text-left text-xs font-semibold text-th-faint uppercase tracking-wider py-3 px-2">
+                    <button
+                      onClick={() => handleSort('favorite')}
+                      title="Sort by favorites"
+                      aria-label="Sort by favorites"
+                      className="inline-flex items-center gap-1 p-1 mr-2 align-middle hover:text-th-heading transition-colors"
+                    >
+                      <Star className={`w-4 h-4 ${sortKey === 'favorite' ? 'fill-yellow-400 text-yellow-400' : ''}`} />
+                      <SortIcon active={sortKey === 'favorite'} />
+                    </button>
                     <button onClick={() => handleSort('symbol')} className="inline-flex items-center gap-1 hover:text-th-heading transition-colors">
                       Asset <SortIcon active={sortKey === 'symbol'} />
                     </button>
@@ -229,6 +243,15 @@ export default function CryptoPage() {
                     <tr key={holding.id} className="border-b border-[var(--border-color)] hover:bg-[var(--bg-inset)] transition-colors group">
                       <td className="py-4 px-2">
                         <div className="flex items-center gap-3">
+                          <button
+                            onClick={() => updateCryptoHolding(holding.id, { isFavorite: !holding.isFavorite })}
+                            title={holding.isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+                            aria-label={`${holding.isFavorite ? 'Remove' : 'Add'} ${holding.symbol} ${holding.isFavorite ? 'from' : 'to'} favorites`}
+                            aria-pressed={!!holding.isFavorite}
+                            className="p-1 shrink-0 text-th-faint hover:text-yellow-400 transition-colors"
+                          >
+                            <Star className={`w-4 h-4 ${holding.isFavorite ? 'fill-yellow-400 text-yellow-400' : ''}`} />
+                          </button>
                           <div className="w-10 h-10 rounded-xl flex items-center justify-center text-lg font-bold text-white" style={{ backgroundColor: color }}>
                             {CRYPTO_ICONS[holding.symbol] || holding.symbol[0]}
                           </div>
