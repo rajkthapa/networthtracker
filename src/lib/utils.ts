@@ -21,6 +21,18 @@ export function formatCurrency(amount: number, compact = false): string {
   }).format(amount);
 }
 
+// Unit prices: sub-dollar coins need more than 2 decimals (GALA $0.001010, PEPE $0.000002345)
+export function formatPrice(price: number): string {
+  const abs = Math.abs(price);
+  if (abs === 0 || abs >= 1) return formatCurrency(price);
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    minimumSignificantDigits: 4,
+    maximumSignificantDigits: 4,
+  }).format(price);
+}
+
 export function formatPercent(value: number): string {
   return `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;
 }

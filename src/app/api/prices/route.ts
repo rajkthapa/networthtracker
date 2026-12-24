@@ -31,6 +31,10 @@ const COINGECKO_OVERRIDES: Record<string, string> = {
   FIL: 'filecoin', ALGO: 'algorand', HBAR: 'hedera-hashgraph', USDC: 'usd-coin', USDT: 'tether',
   ORCA: 'orca', RENDER: 'render-token', PEPE: 'pepe', SHIB: 'shiba-inu', FLOKI: 'floki', BONK: 'bonk',
   ROSE: 'oasis-network', MANA: 'decentraland', MON: 'monad',
+  GALA: 'gala', BRETT: 'based-brett', ONDO: 'ondo-finance', RAY: 'raydium', JASMY: 'jasmycoin',
+  ENA: 'ethena', PUMP: 'pump-fun', PENDLE: 'pendle', FET: 'fetch-ai', RUNE: 'thorchain',
+  STX: 'blockstack', S: 'sonic-3', GRT: 'the-graph', SAND: 'the-sandbox', TRX: 'tron',
+  ZK: 'zksync', PYTH: 'pyth-network', AERO: 'aerodrome-finance', SEI: 'sei-network',
 };
 
 // Cached CoinGecko symbol -> candidate ids (uppercased symbols)
@@ -65,7 +69,9 @@ async function getCoingeckoSymbolMap(): Promise<Record<string, string[]>> {
 
 // Resolve each symbol to one id: override first, else the candidate with the largest market cap
 async function resolveCoingeckoIds(symbols: string[]): Promise<Record<string, string>> {
-  const map = await getCoingeckoSymbolMap();
+  // Known symbols need no lookup, so a rate-limited coin list can't drop them
+  const needsList = symbols.some(s => !COINGECKO_OVERRIDES[s.toUpperCase()]);
+  const map = needsList ? await getCoingeckoSymbolMap() : {};
   const resolved: Record<string, string> = {};
   const ambiguous: Record<string, string[]> = {};
 
@@ -91,8 +97,8 @@ async function resolveCoingeckoIds(symbols: string[]): Promise<Record<string, st
         resolved[symbol] = ids.reduce((best, id) => ((caps.get(id) || 0) > (caps.get(best) || 0) ? id : best), ids[0]);
       }
     } catch (err) {
+      // Leave these unresolved: the last saved price beats a guess at the wrong token
       console.error('CoinGecko market cap lookup failed:', err);
-      for (const [symbol, ids] of Object.entries(ambiguous)) resolved[symbol] = ids[0];
     }
   }
 
@@ -119,13 +125,12 @@ async function fetchCryptoPrices(symbols: string[]): Promise<Record<string, { pr
       const id = map[symbol.toUpperCase()];
       if (id && data[id]) {
         const price = data[id].usd || 0;
+        if (price <= 0) continue; // keep the last saved price instead of zeroing it
         result[symbol.toUpperCase()] = {
           price,
           change24h: data[id].usd_24h_change || 0,
         };
-        if (price > 0) {
-          historyEntries.push({ symbol: symbol.toUpperCase(), assetType: 'crypto', price });
-        }
+        historyEntries.push({ symbol: symbol.toUpperCase(), assetType: 'crypto', price });
       }
     }
     await recordPriceHistory(historyEntries);

@@ -3,7 +3,7 @@
 import { useState, useMemo } from 'react';
 import { useApp } from '@/lib/store';
 import { useToast } from '@/lib/toast-context';
-import { formatCurrency, formatPercent } from '@/lib/utils';
+import { formatCurrency, formatPrice, formatPercent } from '@/lib/utils';
 import { CryptoHolding } from '@/lib/types';
 import { TrendingUp, TrendingDown, ArrowUpRight, ArrowDownRight, RefreshCcw, Bitcoin, Plus, Trash2, Pencil, ChevronUp, ChevronDown } from 'lucide-react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
@@ -239,7 +239,7 @@ export default function CryptoPage() {
                         </div>
                       </td>
                       <td className="py-4 px-2 text-right">
-                        <p className="text-sm font-semibold text-th-heading">{formatCurrency(holding.currentPrice)}</p>
+                        <p className="text-sm font-semibold text-th-heading">{formatPrice(holding.currentPrice)}</p>
                       </td>
                       <td className="py-4 px-2 text-right hidden sm:table-cell">
                         <div className={`inline-flex items-center gap-1 tag ${holding.priceChange24h >= 0 ? 'tag-success' : 'tag-danger'}`}>
@@ -249,7 +249,7 @@ export default function CryptoPage() {
                       </td>
                       <td className="py-4 px-2 text-right">
                         <p className="text-sm font-medium text-th-heading">{holding.quantity} {holding.symbol}</p>
-                        <p className="text-xs text-th-faint">Avg: {formatCurrency(holding.avgBuyPrice)}</p>
+                        <p className="text-xs text-th-faint">Avg: {formatPrice(holding.avgBuyPrice)}</p>
                       </td>
                       <td className="py-4 px-2 text-right">
                         <p className="text-sm font-bold text-th-heading">{formatCurrency(value)}</p>

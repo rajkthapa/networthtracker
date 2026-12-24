@@ -81,11 +81,11 @@ export function AddCryptoModal({ onClose }: { onClose: () => void }) {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-sm font-medium text-th-body mb-1.5">Avg Buy Price ($)</label>
-              <input type="number" step="0.01" min="0" value={avgBuyPrice} onChange={e => setAvgBuyPrice(e.target.value)} placeholder="Optional" className="input-field" />
+              <input type="number" step="any" min="0" value={avgBuyPrice} onChange={e => setAvgBuyPrice(e.target.value)} placeholder="Optional" className="input-field" />
             </div>
             <div>
               <label className="block text-sm font-medium text-th-body mb-1.5">Current Price ($)</label>
-              <input type="number" step="0.01" min="0" value={currentPrice} onChange={e => setCurrentPrice(e.target.value)} placeholder="Optional" className="input-field" />
+              <input type="number" step="any" min="0" value={currentPrice} onChange={e => setCurrentPrice(e.target.value)} placeholder="Optional" className="input-field" />
             </div>
           </div>
 

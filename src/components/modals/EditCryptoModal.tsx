@@ -5,6 +5,7 @@ import { X, Loader2 } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useToast } from '@/lib/toast-context';
 import { CryptoHolding } from '@/lib/types';
+import { formatPrice } from '@/lib/utils';
 
 export function EditCryptoModal({ holding, onClose }: { holding: CryptoHolding; onClose: () => void }) {
   const { updateCryptoHolding } = useApp();
@@ -63,7 +64,7 @@ export function EditCryptoModal({ holding, onClose }: { holding: CryptoHolding; 
 
           <div className="p-3 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-between">
             <span className="text-sm text-th-muted">Current Price</span>
-            <span className="text-sm font-bold text-th-heading num">${curPrice.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
+            <span className="text-sm font-bold text-th-heading num">{formatPrice(curPrice)}</span>
           </div>
 
           <div>
@@ -78,7 +79,7 @@ export function EditCryptoModal({ holding, onClose }: { holding: CryptoHolding; 
 
           <div>
             <label className="block text-sm font-medium text-th-body mb-1.5">Avg Buy Price ($)</label>
-            <input type="number" step="0.01" min="0" value={avgBuyPrice} onChange={e => setAvgBuyPrice(e.target.value)} className="input-field" />
+            <input type="number" step="any" min="0" value={avgBuyPrice} onChange={e => setAvgBuyPrice(e.target.value)} className="input-field" />
           </div>
 
           {qty > 0 && curPrice > 0 && (
