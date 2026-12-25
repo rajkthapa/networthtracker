@@ -35,6 +35,7 @@ export function AddCryptoModal({ onClose }: { onClose: () => void }) {
         avgBuyPrice: avgBuyPrice ? parseFloat(avgBuyPrice) : 0,
         currentPrice: currentPrice ? parseFloat(currentPrice) : 0,
         priceChange24h: 0,
+        loanQuantity: 0,
       });
       toast(`${symbol.toUpperCase()} added to portfolio`);
       onClose();

@@ -128,12 +128,12 @@ const generateTransactions = (): Transaction[] => {
 export const demoTransactions = generateTransactions();
 
 export const demoCryptoHoldings: CryptoHolding[] = [
-  { id: '1', symbol: 'BTC', name: 'Bitcoin', quantity: 0.12, avgBuyPrice: 45000, currentPrice: 97250, priceChange24h: 2.4, image: '' },
-  { id: '2', symbol: 'ETH', name: 'Ethereum', quantity: 3.0, avgBuyPrice: 2600, currentPrice: 3420, priceChange24h: -1.2, image: '' },
-  { id: '3', symbol: 'SOL', name: 'Solana', quantity: 20, avgBuyPrice: 85, currentPrice: 178, priceChange24h: 5.8, image: '' },
-  { id: '4', symbol: 'ADA', name: 'Cardano', quantity: 3000, avgBuyPrice: 0.52, currentPrice: 0.82, priceChange24h: 3.1, image: '' },
-  { id: '5', symbol: 'LINK', name: 'Chainlink', quantity: 80, avgBuyPrice: 14, currentPrice: 24.5, priceChange24h: -0.8, image: '' },
-  { id: '6', symbol: 'DOT', name: 'Polkadot', quantity: 150, avgBuyPrice: 7.0, currentPrice: 9.2, priceChange24h: 1.5, image: '' },
+  { id: '1', symbol: 'BTC', name: 'Bitcoin', quantity: 0.12, loanQuantity: 0, avgBuyPrice: 45000, currentPrice: 97250, priceChange24h: 2.4, image: '' },
+  { id: '2', symbol: 'ETH', name: 'Ethereum', quantity: 3.0, loanQuantity: 0, avgBuyPrice: 2600, currentPrice: 3420, priceChange24h: -1.2, image: '' },
+  { id: '3', symbol: 'SOL', name: 'Solana', quantity: 20, loanQuantity: 0, avgBuyPrice: 85, currentPrice: 178, priceChange24h: 5.8, image: '' },
+  { id: '4', symbol: 'ADA', name: 'Cardano', quantity: 3000, loanQuantity: 0, avgBuyPrice: 0.52, currentPrice: 0.82, priceChange24h: 3.1, image: '' },
+  { id: '5', symbol: 'LINK', name: 'Chainlink', quantity: 80, loanQuantity: 0, avgBuyPrice: 14, currentPrice: 24.5, priceChange24h: -0.8, image: '' },
+  { id: '6', symbol: 'DOT', name: 'Polkadot', quantity: 150, loanQuantity: 0, avgBuyPrice: 7.0, currentPrice: 9.2, priceChange24h: 1.5, image: '' },
 ];
 // Crypto total value: BTC 11670 + ETH 10260 + SOL 3560 + ADA 2460 + LINK 1960 + DOT 1380 = ~31,290
 // (Account #9 shows 27,000 as the deposited cost basis, actual value tracked via holdings)

@@ -59,7 +59,8 @@ const firstLast = (values: (number | null)[]) => {
 };
 
 export default function HistoryPage() {
-  const { accounts: allAccounts, accountSnapshots, snapshotMonths, loading, cryptoHoldings, cryptoSnapshots, totalCryptoValue, upsertCryptoSnapshot } = useApp();
+  const { accounts: allAccounts, accountSnapshots, snapshotMonths, loading, cryptoHoldings: allCryptoRows, cryptoSnapshots, totalCryptoValue, upsertCryptoSnapshot } = useApp();
+  const cryptoHoldings = useMemo(() => allCryptoRows.filter(h => h.quantity > 0), [allCryptoRows]); // skip loan-only coins
 
   const years = useMemo(() => {
     const set = new Set(snapshotMonths.map(m => Number(m.slice(0, 4))));

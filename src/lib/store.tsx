@@ -191,6 +191,7 @@ function mapCrypto(row: any): CryptoHolding {
     priceChange24h: Number(row.price_change_24h) || 0,
     coingeckoId: row.coingecko_id || undefined,
     isFavorite: !!row.is_favorite,
+    loanQuantity: Number(row.loan_quantity) || 0,
   };
 }
 
@@ -600,8 +601,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       avg_buy_price: holding.avgBuyPrice || 0,
       current_price: holding.currentPrice || 0,
       price_change_24h: holding.priceChange24h || 0,
+      loan_quantity: holding.loanQuantity || 0,
     }).select().single();
-    if (!error && data) setCryptoHoldings(prev => [...prev, mapCrypto(data)]);
+    if (error) throw error;
+    if (data) setCryptoHoldings(prev => [...prev, mapCrypto(data)]);
   }, [user, supabase]);
 
   const updateCryptoHolding = useCallback(async (id: string, updates: Partial<CryptoHolding>) => {
@@ -612,9 +615,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (updates.priceChange24h !== undefined) dbUpdates.price_change_24h = updates.priceChange24h;
     dbUpdates.updated_at = new Date().toISOString();
 
+    if (updates.loanQuantity !== undefined) dbUpdates.loan_quantity = updates.loanQuantity;
     if (updates.isFavorite !== undefined) dbUpdates.is_favorite = updates.isFavorite;
     const { error } = await supabase.from('crypto_holdings').update(dbUpdates).eq('id', id);
-    if (!error) setCryptoHoldings(prev => prev.map(h => h.id === id ? { ...h, ...updates } : h));
+    if (error) throw error;
+    setCryptoHoldings(prev => prev.map(h => h.id === id ? { ...h, ...updates } : h));
   }, [supabase]);
 
   const deleteCryptoHolding = useCallback(async (id: string) => {
@@ -801,6 +806,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [stockHoldings, updateStockHolding, refreshDividendYields]);
 
   // === Computed ===
+  // Gross holdings on purpose: crypto loans are only netted out on the Crypto page
   const totalCryptoValue = useMemo(() => cryptoHoldings.reduce((s, h) => s + h.quantity * h.currentPrice, 0), [cryptoHoldings]);
   const totalAssets = useMemo(() => accounts.filter(a => !a.isDebt).reduce((s, a) => s + a.balance, 0) + totalCryptoValue, [accounts, totalCryptoValue]);
   const totalDebts = useMemo(() => accounts.filter(a => a.isDebt).reduce((s, a) => s + a.balance, 0), [accounts]);

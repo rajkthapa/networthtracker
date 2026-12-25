@@ -37,6 +37,11 @@ export function formatPercent(value: number): string {
   return `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;
 }
 
+// Coin amounts: up to 8 decimals, hiding float noise like 0.30000000000000004
+export function formatQuantity(num: number): string {
+  return new Intl.NumberFormat('en-US', { maximumFractionDigits: 8 }).format(num);
+}
+
 export function formatNumber(num: number): string {
   return new Intl.NumberFormat('en-US').format(num);
 }

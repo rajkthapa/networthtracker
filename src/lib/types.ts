@@ -35,6 +35,7 @@ export interface CryptoHolding {
   image?: string;
   coingeckoId?: string;
   isFavorite?: boolean;
+  loanQuantity: number; // borrowed amount; net position = quantity - loanQuantity
 }
 
 export interface StockHolding {

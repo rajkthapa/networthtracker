@@ -5,29 +5,34 @@ import { X, Loader2 } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useToast } from '@/lib/toast-context';
 import { CryptoHolding } from '@/lib/types';
-import { formatPrice } from '@/lib/utils';
+import { formatCurrency, formatPrice, formatQuantity } from '@/lib/utils';
 
 export function EditCryptoModal({ holding, onClose }: { holding: CryptoHolding; onClose: () => void }) {
   const { updateCryptoHolding } = useApp();
   const { toast } = useToast();
   const [quantity, setQuantity] = useState(holding.quantity.toString());
+  const [loan, setLoan] = useState(holding.loanQuantity.toString());
   const [avgBuyPrice, setAvgBuyPrice] = useState(holding.avgBuyPrice.toString());
   const [name, setName] = useState(holding.name);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
+  const qty = parseFloat(quantity) || 0;
+  const loanQty = parseFloat(loan) || 0;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (!quantity || parseFloat(quantity) <= 0) {
-      setError('Quantity must be greater than 0');
+    if (!(qty >= 0) || !(loanQty >= 0) || (qty === 0 && loanQty === 0)) {
+      setError('Enter a holding or a loan greater than 0');
       return;
     }
     setSaving(true);
     try {
       await updateCryptoHolding(holding.id, {
         name: name || holding.symbol,
-        quantity: parseFloat(quantity),
+        quantity: qty,
+        loanQuantity: loanQty,
         avgBuyPrice: avgBuyPrice ? parseFloat(avgBuyPrice) : holding.avgBuyPrice,
       });
       toast(`${holding.symbol} updated`);
@@ -38,10 +43,10 @@ export function EditCryptoModal({ holding, onClose }: { holding: CryptoHolding; 
     }
   };
 
-  const qty = parseFloat(quantity) || 0;
   const curPrice = holding.currentPrice;
   const buyPrice = parseFloat(avgBuyPrice) || 0;
-  const positionValue = qty * curPrice;
+  const netQty = qty - loanQty;
+  const positionValue = netQty * curPrice;
   const pnl = (curPrice - buyPrice) * qty;
 
   return (
@@ -73,8 +78,13 @@ export function EditCryptoModal({ holding, onClose }: { holding: CryptoHolding; 
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-th-body mb-1.5">Quantity <span className="text-[var(--text-negative)]">*</span></label>
+            <label className="block text-sm font-medium text-th-body mb-1.5">Holding <span className="text-[var(--text-negative)]">*</span></label>
             <input type="number" step="any" min="0" value={quantity} onChange={e => setQuantity(e.target.value)} className="input-field" required />
+          </div>
+
+          <div>
+            <label htmlFor="edit-loan" className="block text-sm font-medium text-th-body mb-1.5">Loan (set to 0 when repaid)</label>
+            <input id="edit-loan" type="number" step="any" min="0" value={loan} onChange={e => setLoan(e.target.value)} className="input-field" />
           </div>
 
           <div>
@@ -82,11 +92,11 @@ export function EditCryptoModal({ holding, onClose }: { holding: CryptoHolding; 
             <input type="number" step="any" min="0" value={avgBuyPrice} onChange={e => setAvgBuyPrice(e.target.value)} className="input-field" />
           </div>
 
-          {qty > 0 && curPrice > 0 && (
+          {(qty > 0 || loanQty > 0) && curPrice > 0 && (
             <div className="p-3 rounded-xl bg-[var(--bg-subtle)] text-sm space-y-1">
               <div className="flex justify-between">
-                <span className="text-th-muted">Position Value</span>
-                <span className="font-semibold text-th-heading num">${positionValue.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
+                <span className="text-th-muted">Net ({formatQuantity(netQty)} {holding.symbol})</span>
+                <span className="font-semibold text-th-heading num">{formatCurrency(positionValue)}</span>
               </div>
               {buyPrice > 0 && (
                 <div className="flex justify-between">

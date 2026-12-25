@@ -3,11 +3,12 @@
 import { useState, useMemo } from 'react';
 import { useApp } from '@/lib/store';
 import { useToast } from '@/lib/toast-context';
-import { formatCurrency, formatPrice, formatPercent } from '@/lib/utils';
+import { formatCurrency, formatPrice, formatPercent, formatQuantity } from '@/lib/utils';
 import { CryptoHolding } from '@/lib/types';
 import { TrendingUp, TrendingDown, ArrowUpRight, ArrowDownRight, RefreshCcw, Bitcoin, Plus, Trash2, Pencil, ChevronUp, ChevronDown, Star } from 'lucide-react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import { AddCryptoModal } from '@/components/modals/AddCryptoModal';
+import { AddCryptoLoanModal } from '@/components/modals/AddCryptoLoanModal';
 import { EditCryptoModal } from '@/components/modals/EditCryptoModal';
 
 const CRYPTO_COLORS: Record<string, string> = {
@@ -18,14 +19,15 @@ const CRYPTO_ICONS: Record<string, string> = {
   BTC: '₿', ETH: 'Ξ', SOL: '◎', ADA: '₳', LINK: '⬡', DOT: '●',
 };
 
-type SortKey = 'favorite' | 'symbol' | 'price' | 'change24h' | 'quantity' | 'value' | 'pnl' | 'pnlPercent';
+type SortKey = 'favorite' | 'symbol' | 'price' | 'change24h' | 'quantity' | 'loan' | 'net' | 'pnl' | 'pnlPercent';
 
 export default function CryptoPage() {
   const { cryptoHoldings, deleteCryptoHolding, updateCryptoHolding, refreshCryptoPrices, pricesLoading } = useApp();
   const { toast } = useToast();
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showLoanModal, setShowLoanModal] = useState(false);
   const [editingHolding, setEditingHolding] = useState<CryptoHolding | null>(null);
-  const [sortKey, setSortKey] = useState<SortKey>('value');
+  const [sortKey, setSortKey] = useState<SortKey>('net');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
 
   const handleSort = (key: SortKey) => {
@@ -39,16 +41,18 @@ export default function CryptoPage() {
 
   const totalValue = cryptoHoldings.reduce((s, h) => s + h.quantity * h.currentPrice, 0);
   const totalCost = cryptoHoldings.reduce((s, h) => s + h.quantity * h.avgBuyPrice, 0);
+  const totalLoan = cryptoHoldings.reduce((s, h) => s + h.loanQuantity * h.currentPrice, 0);
+  const totalNet = totalValue - totalLoan;
   const totalPnL = totalValue - totalCost;
   const totalPnLPercent = totalCost > 0 ? (totalPnL / totalCost) * 100 : 0;
 
-  const pieData = cryptoHoldings.map(h => ({
+  const pieData = cryptoHoldings.filter(h => h.quantity > 0).map(h => ({
     name: h.symbol,
     value: Math.round(h.quantity * h.currentPrice * 100) / 100,
     color: CRYPTO_COLORS[h.symbol] || '#868e96',
   }));
 
-  const performers = cryptoHoldings.map(h => ({
+  const performers = cryptoHoldings.filter(h => h.quantity > 0).map(h => ({
     symbol: h.symbol,
     pnlPercent: h.avgBuyPrice > 0 ? ((h.currentPrice - h.avgBuyPrice) / h.avgBuyPrice) * 100 : 0,
   })).sort((a, b) => b.pnlPercent - a.pnlPercent);
@@ -65,7 +69,10 @@ export default function CryptoPage() {
     const cost = h.quantity * h.avgBuyPrice;
     const pnl = value - cost;
     const pnlPercent = cost > 0 ? (pnl / cost) * 100 : 0;
-    return { ...h, value, cost, pnl, pnlPercent };
+    const loanValue = h.loanQuantity * h.currentPrice;
+    const netQuantity = h.quantity - h.loanQuantity;
+    const net = value - loanValue;
+    return { ...h, value, loanValue, netQuantity, net, cost, pnl, pnlPercent };
   }), [cryptoHoldings]);
 
   const sortedHoldings = useMemo(() => {
@@ -73,16 +80,17 @@ export default function CryptoPage() {
     arr.sort((a, b) => {
       let cmp = 0;
       switch (sortKey) {
-        // Favorites stay ordered by value (largest first) in both directions
+        // Favorites stay ordered by net value (largest first) in both directions
         case 'favorite':
           cmp = Number(!!a.isFavorite) - Number(!!b.isFavorite);
-          if (cmp === 0) return b.value - a.value;
+          if (cmp === 0) return b.net - a.net;
           break;
         case 'symbol': cmp = a.symbol.localeCompare(b.symbol); break;
         case 'price': cmp = a.currentPrice - b.currentPrice; break;
         case 'change24h': cmp = a.priceChange24h - b.priceChange24h; break;
-        case 'quantity': cmp = a.quantity - b.quantity; break;
-        case 'value': cmp = a.value - b.value; break;
+        case 'quantity': cmp = a.value - b.value; break;
+        case 'loan': cmp = a.loanValue - b.loanValue; break;
+        case 'net': cmp = a.net - b.net; break;
         case 'pnl': cmp = a.pnl - b.pnl; break;
         case 'pnlPercent': cmp = a.pnlPercent - b.pnlPercent; break;
       }
@@ -103,10 +111,14 @@ export default function CryptoPage() {
           <h1 className="page-header">Crypto Portfolio</h1>
           <p className="text-sm text-th-muted mt-1">{cryptoHoldings.length} assets tracked</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button onClick={refreshCryptoPrices} disabled={pricesLoading} className="btn-secondary flex items-center gap-2 text-sm disabled:opacity-50">
             <RefreshCcw className={`w-4 h-4 ${pricesLoading ? 'animate-spin' : ''}`} />
             {pricesLoading ? 'Refreshing...' : 'Refresh Prices'}
+          </button>
+          <button onClick={() => setShowLoanModal(true)} className="btn-secondary flex items-center gap-2 text-sm">
+            <Plus className="w-4 h-4" />
+            Add Loan
           </button>
           <button onClick={() => setShowAddModal(true)} className="btn-primary flex items-center gap-2 text-sm">
             <Plus className="w-4 h-4" />
@@ -122,9 +134,9 @@ export default function CryptoPage() {
         <div className="relative">
           <div className="flex items-center gap-2 mb-2">
             <Bitcoin className="w-5 h-5" />
-            <p className="text-white/80 text-sm font-medium">Total Portfolio Value</p>
+            <p className="text-white/80 text-sm font-medium">{totalLoan > 0 ? 'Net Crypto Value' : 'Total Portfolio Value'}</p>
           </div>
-          <h2 className="text-4xl md:text-5xl font-bold mb-3 num">{formatCurrency(totalValue)}</h2>
+          <h2 className="text-4xl md:text-5xl font-bold mb-3 num">{formatCurrency(totalNet)}</h2>
           <div className="flex flex-wrap items-center gap-3">
             <div className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl ${totalPnL >= 0 ? 'bg-green-500/20' : 'bg-red-500/20'}`}>
               {totalPnL >= 0 ? <ArrowUpRight className="w-4 h-4" /> : <ArrowDownRight className="w-4 h-4" />}
@@ -132,7 +144,9 @@ export default function CryptoPage() {
             </div>
             <span className="text-white/50 text-sm">All Time P&L</span>
           </div>
-          <div className="flex gap-4 mt-3 text-sm text-white/70">
+          <div className="flex flex-wrap gap-x-4 gap-y-1 mt-3 text-sm text-white/70">
+            {totalLoan > 0 && <span>Holdings: {formatCurrency(totalValue)}</span>}
+            {totalLoan > 0 && <span>Loans: -{formatCurrency(totalLoan)}</span>}
             <span>Cost basis: {formatCurrency(totalCost)}</span>
           </div>
         </div>
@@ -140,8 +154,8 @@ export default function CryptoPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Allocation */}
-        <div className="chart-container">
-          <h3 className="section-header mb-4">Allocation</h3>
+        <div className="lg:col-span-3 order-last chart-container">
+          <h3 className="section-header mb-4">Holdings Allocation</h3>
           {pieData.length > 0 ? (
             <>
               <ResponsiveContainer width="100%" height={240}>
@@ -154,7 +168,7 @@ export default function CryptoPage() {
                   <Tooltip formatter={(v: any) => formatCurrency(v)} />
                 </PieChart>
               </ResponsiveContainer>
-              <div className="space-y-2 mt-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-2 mt-3">
                 {pieData.map(d => (
                   <div key={d.name} className="flex items-center justify-between text-xs">
                     <div className="flex items-center gap-1.5">
@@ -178,7 +192,7 @@ export default function CryptoPage() {
         </div>
 
         {/* Holdings Table */}
-        <div className="lg:col-span-2 chart-container">
+        <div className="lg:col-span-3 chart-container">
           <h3 className="section-header mb-4">Holdings</h3>
           <div className="overflow-x-auto">
             <table className="w-full">
@@ -214,8 +228,13 @@ export default function CryptoPage() {
                     </button>
                   </th>
                   <th className="text-right text-xs font-semibold text-th-faint uppercase tracking-wider py-3 px-2">
-                    <button onClick={() => handleSort('value')} className="inline-flex items-center gap-1 hover:text-th-heading transition-colors">
-                      Value <SortIcon active={sortKey === 'value'} />
+                    <button onClick={() => handleSort('loan')} className="inline-flex items-center gap-1 hover:text-th-heading transition-colors">
+                      Loan <SortIcon active={sortKey === 'loan'} />
+                    </button>
+                  </th>
+                  <th className="text-right text-xs font-semibold text-th-faint uppercase tracking-wider py-3 px-2">
+                    <button onClick={() => handleSort('net')} className="inline-flex items-center gap-1 hover:text-th-heading transition-colors">
+                      Net <SortIcon active={sortKey === 'net'} />
                     </button>
                   </th>
                   <th className="text-right text-xs font-semibold text-th-faint uppercase tracking-wider py-3 px-2">
@@ -233,7 +252,6 @@ export default function CryptoPage() {
               </thead>
               <tbody>
                 {sortedHoldings.map(holding => {
-                  const value = holding.value;
                   const cost = holding.cost;
                   const pnl = holding.pnl;
                   const pnlPercent = holding.pnlPercent;
@@ -244,7 +262,7 @@ export default function CryptoPage() {
                       <td className="py-4 px-2">
                         <div className="flex items-center gap-3">
                           <button
-                            onClick={() => updateCryptoHolding(holding.id, { isFavorite: !holding.isFavorite })}
+                            onClick={() => updateCryptoHolding(holding.id, { isFavorite: !holding.isFavorite }).catch(() => toast('Could not save favorite. Please try again.'))}
                             title={holding.isFavorite ? 'Remove from favorites' : 'Add to favorites'}
                             aria-label={`${holding.isFavorite ? 'Remove' : 'Add'} ${holding.symbol} ${holding.isFavorite ? 'from' : 'to'} favorites`}
                             aria-pressed={!!holding.isFavorite}
@@ -263,6 +281,7 @@ export default function CryptoPage() {
                       </td>
                       <td className="py-4 px-2 text-right">
                         <p className="text-sm font-semibold text-th-heading">{formatPrice(holding.currentPrice)}</p>
+                        {holding.avgBuyPrice > 0 && <p className="text-xs text-th-faint">Avg: {formatPrice(holding.avgBuyPrice)}</p>}
                       </td>
                       <td className="py-4 px-2 text-right hidden sm:table-cell">
                         <div className={`inline-flex items-center gap-1 tag ${holding.priceChange24h >= 0 ? 'tag-success' : 'tag-danger'}`}>
@@ -270,13 +289,23 @@ export default function CryptoPage() {
                           {Math.abs(holding.priceChange24h).toFixed(2)}%
                         </div>
                       </td>
-                      <td className="py-4 px-2 text-right">
-                        <p className="text-sm font-medium text-th-heading">{holding.quantity} {holding.symbol}</p>
-                        <p className="text-xs text-th-faint">Avg: {formatPrice(holding.avgBuyPrice)}</p>
+                      <td className="py-4 px-2 text-right whitespace-nowrap">
+                        <p className="text-sm font-medium text-th-heading">{formatQuantity(holding.quantity)} {holding.symbol}</p>
+                        <p className="text-xs text-th-faint">{formatCurrency(holding.value)}</p>
                       </td>
-                      <td className="py-4 px-2 text-right">
-                        <p className="text-sm font-bold text-th-heading">{formatCurrency(value)}</p>
-                        <p className="text-xs text-th-faint">Cost: {formatCurrency(cost)}</p>
+                      <td className="py-4 px-2 text-right whitespace-nowrap">
+                        {holding.loanQuantity > 0 ? (
+                          <>
+                            <p className="text-sm font-medium text-[var(--text-negative)]">-{formatQuantity(holding.loanQuantity)} {holding.symbol}</p>
+                            <p className="text-xs text-th-faint">-{formatCurrency(holding.loanValue)}</p>
+                          </>
+                        ) : (
+                          <span className="text-sm text-th-faint">-</span>
+                        )}
+                      </td>
+                      <td className="py-4 px-2 text-right whitespace-nowrap">
+                        <p className={`text-sm font-bold ${holding.net < 0 ? 'text-[var(--text-negative)]' : 'text-th-heading'}`}>{formatCurrency(holding.net)}</p>
+                        <p className="text-xs text-th-faint">{formatQuantity(holding.netQuantity)} {holding.symbol}</p>
                       </td>
                       <td className="py-4 px-2 text-right">
                         <p className={`text-sm font-bold ${pnl >= 0 ? 'text-[var(--text-positive)]' : 'text-[var(--text-negative)]'}`}>
@@ -285,6 +314,7 @@ export default function CryptoPage() {
                         <p className={`text-xs ${pnl >= 0 ? 'text-[var(--text-positive)]' : 'text-[var(--text-negative)]'}`}>
                           {formatPercent(pnlPercent)}
                         </p>
+                        {cost > 0 && <p className="text-xs text-th-faint">Cost: {formatCurrency(cost)}</p>}
                       </td>
                       <td className="py-4 px-2">
                         <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-all">
@@ -295,6 +325,7 @@ export default function CryptoPage() {
                             <Pencil className="w-3.5 h-3.5" />
                           </button>
                           <button
+                            title={holding.loanQuantity > 0 ? `Delete ${holding.symbol} holding and loan` : `Delete ${holding.symbol}`}
                             onClick={() => { deleteCryptoHolding(holding.id); toast(`${holding.symbol} removed`); }}
                             className="p-1.5 rounded-lg text-th-faint hover:text-danger-400 hover:bg-danger-500/10"
                           >
@@ -309,8 +340,11 @@ export default function CryptoPage() {
               {cryptoHoldings.length > 0 && (
                 <tfoot>
                   <tr className="border-t-2 border-[var(--border-strong)]">
-                    <td colSpan={4} className="py-3 px-2 text-sm font-bold text-th-heading">Total</td>
+                    <td colSpan={2} className="py-3 px-2 text-sm font-bold text-th-heading">Total</td>
+                    <td className="hidden sm:table-cell"></td>
                     <td className="py-3 px-2 text-right text-sm font-bold text-th-heading">{formatCurrency(totalValue)}</td>
+                    <td className={`py-3 px-2 text-right text-sm font-bold ${totalLoan > 0 ? 'text-[var(--text-negative)]' : 'text-th-faint'}`}>{totalLoan > 0 ? `-${formatCurrency(totalLoan)}` : '-'}</td>
+                    <td className="py-3 px-2 text-right text-sm font-bold text-th-heading">{formatCurrency(totalNet)}</td>
                     <td className={`py-3 px-2 text-right text-sm font-bold ${totalPnL >= 0 ? 'text-[var(--text-positive)]' : 'text-[var(--text-negative)]'}`}>
                       {totalPnL >= 0 ? '+' : ''}{formatCurrency(totalPnL)}
                     </td>
@@ -351,6 +385,7 @@ export default function CryptoPage() {
         </div>
       )}
 
+      {showLoanModal && <AddCryptoLoanModal onClose={() => setShowLoanModal(false)} />}
       {showAddModal && <AddCryptoModal onClose={() => setShowAddModal(false)} />}
       {editingHolding && <EditCryptoModal holding={editingHolding} onClose={() => setEditingHolding(null)} />}
     </div>
