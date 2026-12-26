@@ -41,7 +41,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             key={t.id}
             className="pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-2xl shadow-lg border animate-slide-up min-w-[280px] max-w-[400px]"
             style={{
-              background: 'var(--toast-bg, var(--bg-card))',
+              background: 'rgb(var(--color-th-card))',
               borderColor: t.type === 'success' ? 'var(--border-teal, rgba(20,184,166,0.3))' : 'rgba(239,68,68,0.3)',
             }}
           >
