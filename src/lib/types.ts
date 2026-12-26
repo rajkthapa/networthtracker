@@ -35,6 +35,7 @@ export interface CryptoHolding {
   image?: string;
   coingeckoId?: string;
   isFavorite?: boolean;
+  targetPrice?: number | null; // user-set; reached when currentPrice >= targetPrice
   loanQuantity: number; // borrowed amount; net position = quantity - loanQuantity
 }
 

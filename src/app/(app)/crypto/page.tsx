@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef } from 'react';
 import { useApp } from '@/lib/store';
 import { useToast } from '@/lib/toast-context';
 import { formatCurrency, formatPrice, formatPercent, formatQuantity } from '@/lib/utils';
@@ -19,7 +19,57 @@ const CRYPTO_ICONS: Record<string, string> = {
   BTC: '₿', ETH: 'Ξ', SOL: '◎', ADA: '₳', LINK: '⬡', DOT: '●',
 };
 
-type SortKey = 'favorite' | 'symbol' | 'price' | 'change24h' | 'quantity' | 'loan' | 'net' | 'pnl' | 'pnlPercent';
+type SortKey = 'favorite' | 'symbol' | 'price' | 'target' | 'change24h' | 'quantity' | 'loan' | 'net' | 'pnl' | 'pnlPercent';
+
+// Inline target price: saves on Enter or blur, Escape reverts, empty clears the target
+function TargetPriceInput({ symbol, value, onSave }: { symbol: string; value: number | null; onSave: (v: number | null) => Promise<void> }) {
+  const { toast } = useToast();
+  const [draft, setDraft] = useState<string | null>(null);
+  const cancelled = useRef(false);
+
+  const commit = async () => {
+    if (cancelled.current) {
+      cancelled.current = false;
+      setDraft(null);
+      return;
+    }
+    if (draft === null) return;
+    const text = draft.replace(/[$,\s]/g, '');
+    const next = text === '' ? null : Number(text);
+    if (next !== null && !(Number.isFinite(next) && next > 0)) {
+      toast('Enter a target price above 0');
+      setDraft(null);
+      return;
+    }
+    try {
+      if (next !== value) await onSave(next);
+    } catch {
+      toast('Could not save target. Please try again.');
+    }
+    setDraft(null);
+  };
+
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      aria-label={`Target price for ${symbol}`}
+      placeholder="Set target"
+      value={draft ?? (value === null ? '' : formatPrice(value))}
+      onFocus={() => setDraft(value === null ? '' : String(value))}
+      onChange={e => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={e => {
+        if (e.key === 'Enter') e.currentTarget.blur();
+        if (e.key === 'Escape') {
+          cancelled.current = true;
+          e.currentTarget.blur();
+        }
+      }}
+      className="w-28 px-2 py-1.5 text-sm text-right rounded-lg bg-transparent border border-[var(--border-color)] text-th-heading placeholder:text-th-faint focus:outline-none focus:border-primary-500"
+    />
+  );
+}
 
 export default function CryptoPage() {
   const { cryptoHoldings, deleteCryptoHolding, updateCryptoHolding, refreshCryptoPrices, pricesLoading } = useApp();
@@ -72,7 +122,8 @@ export default function CryptoPage() {
     const loanValue = h.loanQuantity * h.currentPrice;
     const netQuantity = h.quantity - h.loanQuantity;
     const net = value - loanValue;
-    return { ...h, value, loanValue, netQuantity, net, cost, pnl, pnlPercent };
+    const targetReached = !!h.targetPrice && h.currentPrice >= h.targetPrice;
+    return { ...h, value, loanValue, netQuantity, net, cost, pnl, pnlPercent, targetReached };
   }), [cryptoHoldings]);
 
   const sortedHoldings = useMemo(() => {
@@ -87,6 +138,11 @@ export default function CryptoPage() {
           break;
         case 'symbol': cmp = a.symbol.localeCompare(b.symbol); break;
         case 'price': cmp = a.currentPrice - b.currentPrice; break;
+        // Progress toward target; coins without a target always go last
+        case 'target':
+          if (!a.targetPrice || !b.targetPrice) return Number(!!b.targetPrice) - Number(!!a.targetPrice);
+          cmp = a.currentPrice / a.targetPrice - b.currentPrice / b.targetPrice;
+          break;
         case 'change24h': cmp = a.priceChange24h - b.priceChange24h; break;
         case 'quantity': cmp = a.value - b.value; break;
         case 'loan': cmp = a.loanValue - b.loanValue; break;
@@ -217,6 +273,11 @@ export default function CryptoPage() {
                       Price <SortIcon active={sortKey === 'price'} />
                     </button>
                   </th>
+                  <th className="text-right text-xs font-semibold text-th-faint uppercase tracking-wider py-3 px-2">
+                    <button onClick={() => handleSort('target')} title="Sort by how close the price is to your target" className="inline-flex items-center gap-1 hover:text-th-heading transition-colors">
+                      Target <SortIcon active={sortKey === 'target'} />
+                    </button>
+                  </th>
                   <th className="text-right text-xs font-semibold text-th-faint uppercase tracking-wider py-3 px-2 hidden sm:table-cell">
                     <button onClick={() => handleSort('change24h')} className="inline-flex items-center gap-1 hover:text-th-heading transition-colors">
                       24h <SortIcon active={sortKey === 'change24h'} />
@@ -258,7 +319,7 @@ export default function CryptoPage() {
                   const color = CRYPTO_COLORS[holding.symbol] || '#868e96';
 
                   return (
-                    <tr key={holding.id} className="border-b border-[var(--border-color)] hover:bg-[var(--bg-inset)] transition-colors group">
+                    <tr key={holding.id} className={`border-b border-[var(--border-color)] transition-colors group ${holding.targetReached ? 'bg-green-500/25 hover:bg-green-500/30' : 'hover:bg-[var(--bg-inset)]'}`}>
                       <td className="py-4 px-2">
                         <div className="flex items-center gap-3">
                           <button
@@ -282,6 +343,14 @@ export default function CryptoPage() {
                       <td className="py-4 px-2 text-right">
                         <p className="text-sm font-semibold text-th-heading">{formatPrice(holding.currentPrice)}</p>
                         {holding.avgBuyPrice > 0 && <p className="text-xs text-th-faint">Avg: {formatPrice(holding.avgBuyPrice)}</p>}
+                      </td>
+                      <td className="py-4 px-2 text-right">
+                        <TargetPriceInput
+                          symbol={holding.symbol}
+                          value={holding.targetPrice ?? null}
+                          onSave={targetPrice => updateCryptoHolding(holding.id, { targetPrice })}
+                        />
+                        {holding.targetReached && <p className="text-xs font-semibold text-[var(--text-positive)] mt-1">Target hit</p>}
                       </td>
                       <td className="py-4 px-2 text-right hidden sm:table-cell">
                         <div className={`inline-flex items-center gap-1 tag ${holding.priceChange24h >= 0 ? 'tag-success' : 'tag-danger'}`}>
@@ -340,7 +409,7 @@ export default function CryptoPage() {
               {cryptoHoldings.length > 0 && (
                 <tfoot>
                   <tr className="border-t-2 border-[var(--border-strong)]">
-                    <td colSpan={2} className="py-3 px-2 text-sm font-bold text-th-heading">Total</td>
+                    <td colSpan={3} className="py-3 px-2 text-sm font-bold text-th-heading">Total</td>
                     <td className="hidden sm:table-cell"></td>
                     <td className="py-3 px-2 text-right text-sm font-bold text-th-heading">{formatCurrency(totalValue)}</td>
                     <td className={`py-3 px-2 text-right text-sm font-bold ${totalLoan > 0 ? 'text-[var(--text-negative)]' : 'text-th-faint'}`}>{totalLoan > 0 ? `-${formatCurrency(totalLoan)}` : '-'}</td>

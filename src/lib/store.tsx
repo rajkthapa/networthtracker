@@ -191,6 +191,7 @@ function mapCrypto(row: any): CryptoHolding {
     priceChange24h: Number(row.price_change_24h) || 0,
     coingeckoId: row.coingecko_id || undefined,
     isFavorite: !!row.is_favorite,
+    targetPrice: row.target_price == null ? null : Number(row.target_price),
     loanQuantity: Number(row.loan_quantity) || 0,
   };
 }
@@ -617,6 +618,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     if (updates.loanQuantity !== undefined) dbUpdates.loan_quantity = updates.loanQuantity;
     if (updates.isFavorite !== undefined) dbUpdates.is_favorite = updates.isFavorite;
+    if (updates.targetPrice !== undefined) dbUpdates.target_price = updates.targetPrice;
     const { error } = await supabase.from('crypto_holdings').update(dbUpdates).eq('id', id);
     if (error) throw error;
     setCryptoHoldings(prev => prev.map(h => h.id === id ? { ...h, ...updates } : h));
