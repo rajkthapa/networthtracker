@@ -96,6 +96,11 @@ export default function CryptoPage() {
   const totalPnL = totalValue - totalCost;
   const totalPnLPercent = totalCost > 0 ? (totalPnL / totalCost) * 100 : 0;
 
+  // Value if every coin with a target reaches it, net of loans (owed in the same coin); no target counts as 0
+  const targetHoldings = cryptoHoldings.filter(h => !!h.targetPrice);
+  const totalAtTarget = targetHoldings.reduce((s, h) => s + (h.quantity - h.loanQuantity) * (h.targetPrice ?? 0), 0);
+  const targetHoldingsNow = targetHoldings.reduce((s, h) => s + (h.quantity - h.loanQuantity) * h.currentPrice, 0);
+
   const pieData = cryptoHoldings.filter(h => h.quantity > 0).map(h => ({
     name: h.symbol,
     value: Math.round(h.quantity * h.currentPrice * 100) / 100,
@@ -123,7 +128,8 @@ export default function CryptoPage() {
     const netQuantity = h.quantity - h.loanQuantity;
     const net = value - loanValue;
     const targetReached = !!h.targetPrice && h.currentPrice >= h.targetPrice;
-    return { ...h, value, loanValue, netQuantity, net, cost, pnl, pnlPercent, targetReached };
+    const targetValue = h.targetPrice ? netQuantity * h.targetPrice : 0;
+    return { ...h, value, loanValue, netQuantity, net, cost, pnl, pnlPercent, targetReached, targetValue };
   }), [cryptoHoldings]);
 
   const sortedHoldings = useMemo(() => {
@@ -204,6 +210,15 @@ export default function CryptoPage() {
             {totalLoan > 0 && <span>Holdings: {formatCurrency(totalValue)}</span>}
             {totalLoan > 0 && <span>Loans: -{formatCurrency(totalLoan)}</span>}
             <span>Cost basis: {formatCurrency(totalCost)}</span>
+          </div>
+          <div className="mt-5 pt-4 border-t border-white/20">
+            <p className="text-white/80 text-sm font-medium">Total if all targets are reached</p>
+            <p className="text-2xl md:text-3xl font-bold mt-1 num">{formatCurrency(totalAtTarget)}</p>
+            <p className="text-sm text-white/70 mt-1">
+              {targetHoldings.length > 0
+                ? `${targetHoldings.length} of ${cryptoHoldings.length} coins have a target. Those coins are worth ${formatCurrency(targetHoldingsNow)} now${totalLoan > 0 ? ', after loans' : ''}.`
+                : 'Set a target price on a coin below to see this total.'}
+            </p>
           </div>
         </div>
       </div>
@@ -362,6 +377,11 @@ export default function CryptoPage() {
                           value={holding.targetPrice ?? null}
                           onSave={targetPrice => updateCryptoHolding(holding.id, { targetPrice })}
                         />
+                        {!!holding.targetPrice && (
+                          <p className="text-xs text-th-faint mt-1 whitespace-nowrap" title={`Net ${holding.symbol} value at your target price`}>
+                            Value: {formatCurrency(holding.targetValue)}
+                          </p>
+                        )}
                         {holding.targetReached && <p className="text-xs font-semibold text-[var(--text-positive)] mt-1">Target hit</p>}
                       </td>
                       <td className="py-4 px-2 text-right hidden sm:table-cell">
@@ -421,7 +441,8 @@ export default function CryptoPage() {
               {cryptoHoldings.length > 0 && (
                 <tfoot>
                   <tr className="border-t-2 border-[var(--border-strong)]">
-                    <td colSpan={3} className="py-3 px-2 text-sm font-bold text-th-heading">Total</td>
+                    <td colSpan={2} className="py-3 px-2 text-sm font-bold text-th-heading">Total</td>
+                    <td className="py-3 px-2 text-right text-sm font-bold text-th-heading" title="Net value if every coin with a target reaches it">{formatCurrency(totalAtTarget)}</td>
                     <td className="hidden sm:table-cell"></td>
                     <td className="py-3 px-2 text-right text-sm font-bold text-th-heading">{formatCurrency(totalValue)}</td>
                     <td className={`py-3 px-2 text-right text-sm font-bold ${totalLoan > 0 ? 'text-[var(--text-negative)]' : 'text-th-faint'}`}>{totalLoan > 0 ? `-${formatCurrency(totalLoan)}` : '-'}</td>
