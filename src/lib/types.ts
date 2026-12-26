@@ -35,6 +35,8 @@ export interface CryptoHolding {
   image?: string;
   coingeckoId?: string;
   isFavorite?: boolean;
+  costBasisVerified?: boolean; // avgBuyPrice traced to on-chain purchases
+  costBasisNote?: string | null;
   targetPrice?: number | null; // user-set; reached when currentPrice >= targetPrice
   loanQuantity: number; // borrowed amount; net position = quantity - loanQuantity
 }

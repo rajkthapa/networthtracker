@@ -5,7 +5,7 @@ import { useApp } from '@/lib/store';
 import { useToast } from '@/lib/toast-context';
 import { formatCurrency, formatPrice, formatPercent, formatQuantity } from '@/lib/utils';
 import { CryptoHolding } from '@/lib/types';
-import { TrendingUp, TrendingDown, ArrowUpRight, ArrowDownRight, RefreshCcw, Bitcoin, Plus, Trash2, Pencil, ChevronUp, ChevronDown, Star } from 'lucide-react';
+import { TrendingUp, TrendingDown, ArrowUpRight, ArrowDownRight, RefreshCcw, Bitcoin, Plus, Trash2, Pencil, ChevronUp, ChevronDown, Star, BadgeCheck } from 'lucide-react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import { AddCryptoModal } from '@/components/modals/AddCryptoModal';
 import { AddCryptoLoanModal } from '@/components/modals/AddCryptoLoanModal';
@@ -259,7 +259,7 @@ export default function CryptoPage() {
                       onClick={() => handleSort('favorite')}
                       title="Sort by favorites"
                       aria-label="Sort by favorites"
-                      className="inline-flex items-center gap-1 p-1 mr-2 align-middle hover:text-th-heading transition-colors"
+                      className="inline-flex items-center gap-1 p-1 ml-6 mr-2 align-middle hover:text-th-heading transition-colors"
                     >
                       <Star className={`w-4 h-4 ${sortKey === 'favorite' ? 'fill-yellow-400 text-yellow-400' : ''}`} />
                       <SortIcon active={sortKey === 'favorite'} />
@@ -322,6 +322,18 @@ export default function CryptoPage() {
                     <tr key={holding.id} className={`border-b border-[var(--border-color)] transition-colors group ${holding.targetReached ? 'bg-green-500/25 hover:bg-green-500/30' : 'hover:bg-[var(--bg-inset)]'}`}>
                       <td className="py-4 px-2">
                         <div className="flex items-center gap-3">
+                          {holding.costBasisVerified ? (
+                            <button
+                              onClick={() => toast(holding.costBasisNote || 'Cost basis verified on-chain')}
+                              title={holding.costBasisNote || 'Cost basis verified on-chain'}
+                              aria-label={`${holding.symbol} cost basis verified on-chain. Show details`}
+                              className="shrink-0 -mr-2"
+                            >
+                              <BadgeCheck className="w-5 h-5 fill-blue-500 text-white" />
+                            </button>
+                          ) : (
+                            <span className="w-5 shrink-0 -mr-2" aria-hidden="true" />
+                          )}
                           <button
                             onClick={() => updateCryptoHolding(holding.id, { isFavorite: !holding.isFavorite }).catch(() => toast('Could not save favorite. Please try again.'))}
                             title={holding.isFavorite ? 'Remove from favorites' : 'Add to favorites'}

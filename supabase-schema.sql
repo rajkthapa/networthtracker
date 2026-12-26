@@ -58,6 +58,8 @@ CREATE TABLE IF NOT EXISTS crypto_holdings (
   coingecko_id TEXT,
   is_favorite BOOLEAN NOT NULL DEFAULT FALSE,
   target_price NUMERIC,
+  cost_basis_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  cost_basis_note TEXT,
   loan_quantity NUMERIC NOT NULL DEFAULT 0 CHECK (loan_quantity >= 0),
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()

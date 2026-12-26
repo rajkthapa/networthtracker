@@ -28,12 +28,16 @@ export function EditCryptoModal({ holding, onClose }: { holding: CryptoHolding; 
       return;
     }
     setSaving(true);
+    const newAvg = avgBuyPrice ? parseFloat(avgBuyPrice) : holding.avgBuyPrice;
+    // A hand-edited cost or quantity no longer matches what was traced on-chain
+    const unverify = holding.costBasisVerified && (newAvg !== holding.avgBuyPrice || qty !== holding.quantity);
     try {
       await updateCryptoHolding(holding.id, {
         name: name || holding.symbol,
         quantity: qty,
         loanQuantity: loanQty,
-        avgBuyPrice: avgBuyPrice ? parseFloat(avgBuyPrice) : holding.avgBuyPrice,
+        avgBuyPrice: newAvg,
+        ...(unverify ? { costBasisVerified: false, costBasisNote: null } : {}),
       });
       toast(`${holding.symbol} updated`);
       onClose();
