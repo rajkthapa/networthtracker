@@ -1,10 +1,11 @@
 'use client';
 
-import { useState, useMemo, useRef } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import { useApp } from '@/lib/store';
 import { useToast } from '@/lib/toast-context';
 import { formatCurrency, formatPrice, formatPercent, formatQuantity } from '@/lib/utils';
 import { CryptoHolding } from '@/lib/types';
+import type { StakingYield } from '@/lib/staking-yields';
 import { TrendingUp, TrendingDown, ArrowUpRight, ArrowDownRight, RefreshCcw, Bitcoin, Plus, Trash2, Pencil, ChevronUp, ChevronDown, Star, BadgeCheck } from 'lucide-react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import { AddCryptoModal } from '@/components/modals/AddCryptoModal';
@@ -19,7 +20,7 @@ const CRYPTO_ICONS: Record<string, string> = {
   BTC: '₿', ETH: 'Ξ', SOL: '◎', ADA: '₳', LINK: '⬡', DOT: '●',
 };
 
-type SortKey = 'favorite' | 'symbol' | 'price' | 'target' | 'change24h' | 'quantity' | 'loan' | 'net' | 'pnl' | 'pnlPercent';
+type SortKey = 'favorite' | 'symbol' | 'price' | 'target' | 'change24h' | 'yield' | 'quantity' | 'loan' | 'net' | 'pnl' | 'pnlPercent';
 
 // Inline target price: saves on Enter or blur, Escape reverts, empty clears the target
 function TargetPriceInput({ symbol, value, onSave }: { symbol: string; value: number | null; onSave: (v: number | null) => Promise<void> }) {
@@ -79,6 +80,14 @@ export default function CryptoPage() {
   const [editingHolding, setEditingHolding] = useState<CryptoHolding | null>(null);
   const [sortKey, setSortKey] = useState<SortKey>('net');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [stakingYields, setStakingYields] = useState<Record<string, StakingYield>>({});
+
+  useEffect(() => {
+    fetch('/api/staking-yields')
+      .then(res => (res.ok ? res.json() : Promise.reject(new Error(`Staking yields returned ${res.status}`))))
+      .then(data => setStakingYields(data.yields))
+      .catch(err => console.error('Failed to load staking yields:', err));
+  }, []);
 
   const handleSort = (key: SortKey) => {
     if (sortKey === key) {
@@ -150,6 +159,15 @@ export default function CryptoPage() {
           cmp = a.currentPrice / a.targetPrice - b.currentPrice / b.targetPrice;
           break;
         case 'change24h': cmp = a.priceChange24h - b.priceChange24h; break;
+        // Coins with a rate first, then stakeable without a rate, then no staking
+        case 'yield': {
+          const rank = (symbol: string) => {
+            const y = stakingYields[symbol.toUpperCase()];
+            return y?.apy ?? (y?.status === 'unrated' ? 0 : y ? -1 : -2);
+          };
+          cmp = rank(a.symbol) - rank(b.symbol);
+          break;
+        }
         case 'quantity': cmp = a.value - b.value; break;
         case 'loan': cmp = a.loanValue - b.loanValue; break;
         case 'net': cmp = a.net - b.net; break;
@@ -159,7 +177,7 @@ export default function CryptoPage() {
       return sortDir === 'asc' ? cmp : -cmp;
     });
     return arr;
-  }, [enrichedHoldings, sortKey, sortDir]);
+  }, [enrichedHoldings, sortKey, sortDir, stakingYields]);
 
   const SortIcon = ({ active }: { active: boolean }) => {
     if (!active) return null;
@@ -299,6 +317,11 @@ export default function CryptoPage() {
                     </button>
                   </th>
                   <th className="text-right text-xs font-semibold text-th-faint uppercase tracking-wider py-3 px-2">
+                    <button onClick={() => handleSort('yield')} title="Yearly staking yield. N = no staking rewards, Y = can earn but no live rate" className="inline-flex items-center gap-1 hover:text-th-heading transition-colors">
+                      Yield <SortIcon active={sortKey === 'yield'} />
+                    </button>
+                  </th>
+                  <th className="text-right text-xs font-semibold text-th-faint uppercase tracking-wider py-3 px-2">
                     <button onClick={() => handleSort('quantity')} className="inline-flex items-center gap-1 hover:text-th-heading transition-colors">
                       Holdings <SortIcon active={sortKey === 'quantity'} />
                     </button>
@@ -332,6 +355,7 @@ export default function CryptoPage() {
                   const pnl = holding.pnl;
                   const pnlPercent = holding.pnlPercent;
                   const color = CRYPTO_COLORS[holding.symbol] || '#868e96';
+                  const stakingYield = stakingYields[holding.symbol.toUpperCase()];
 
                   return (
                     <tr key={holding.id} className={`border-b border-[var(--border-color)] transition-colors group ${holding.targetReached ? 'bg-green-500/25 hover:bg-green-500/30' : 'hover:bg-[var(--bg-inset)]'}`}>
@@ -391,6 +415,19 @@ export default function CryptoPage() {
                         </div>
                       </td>
                       <td className="py-4 px-2 text-right whitespace-nowrap">
+                        {stakingYield ? (
+                          <button
+                            onClick={() => toast(`${holding.symbol}: ${stakingYield.note}`)}
+                            title={stakingYield.note}
+                            className={`text-sm font-medium ${stakingYield.status === 'no' ? 'text-th-faint' : 'text-[var(--text-positive)]'}`}
+                          >
+                            {stakingYield.apy !== null ? `${stakingYield.apy.toFixed(1)}%` : stakingYield.status === 'unrated' ? 'Y' : 'N'}
+                          </button>
+                        ) : (
+                          <span className="text-sm text-th-faint">-</span>
+                        )}
+                      </td>
+                      <td className="py-4 px-2 text-right whitespace-nowrap">
                         <p className="text-sm font-medium text-th-heading">{formatQuantity(holding.quantity)} {holding.symbol}</p>
                         <p className="text-xs text-th-faint">{formatCurrency(holding.value)}</p>
                       </td>
@@ -444,6 +481,7 @@ export default function CryptoPage() {
                     <td colSpan={2} className="py-3 px-2 text-sm font-bold text-th-heading">Total</td>
                     <td className="py-3 px-2 text-right text-sm font-bold text-th-heading" title="Net value if every coin with a target reaches it">{formatCurrency(totalAtTarget)}</td>
                     <td className="hidden sm:table-cell"></td>
+                    <td></td>
                     <td className="py-3 px-2 text-right text-sm font-bold text-th-heading">{formatCurrency(totalValue)}</td>
                     <td className={`py-3 px-2 text-right text-sm font-bold ${totalLoan > 0 ? 'text-[var(--text-negative)]' : 'text-th-faint'}`}>{totalLoan > 0 ? `-${formatCurrency(totalLoan)}` : '-'}</td>
                     <td className="py-3 px-2 text-right text-sm font-bold text-th-heading">{formatCurrency(totalNet)}</td>
