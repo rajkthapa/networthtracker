@@ -399,3 +399,32 @@
 .recharts-surface:focus-visible {
   outline: none;
 }
+
+/* ═══════════════════════════════════════════════════
+   PRINT — /annual prints .print-sheet as one clean page
+   ═══════════════════════════════════════════════════ */
+@media print {
+  @page { margin: 0.5in; }
+  /* white paper and dark ink, whatever theme is on screen */
+  :root, [data-theme="dark"], [data-theme="light"] {
+    color-scheme: light;
+    --color-th-base: 255 255 255;
+    --color-th-card: 255 255 255;
+    --color-th-heading: 17 17 17;
+    --color-th-body: 34 34 34;
+    --color-th-muted: 85 85 85;
+    --background: #fff;
+    --foreground: #222;
+    --border-color: #ddd;
+    --border-strong: #bbb;
+    --border-stronger: #888;
+  }
+  html, body { background: #fff !important; }
+  .print-sheet { box-shadow: none !important; border-radius: 0; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .animate-fade-in { animation: none !important; opacity: 1 !important; transform: none !important; }
+  .print-sheet table { font-size: 11px; line-height: 14px; }
+  .print-sheet h2 { font-size: 12px; line-height: 16px; padding-top: 4px; padding-bottom: 4px; }
+  .print-sheet td, .print-sheet th { padding-top: 3px; padding-bottom: 3px; }
+  .print-sheet tr, .print-sheet dl { break-inside: avoid; }
+  .print-sheet h2 { break-after: avoid; }
+}

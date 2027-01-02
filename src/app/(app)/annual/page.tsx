@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { CalendarRange, Pencil, Plus, Trash2 } from 'lucide-react';
+import { CalendarRange, Pencil, Plus, Printer, Trash2 } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useDrilldown } from '@/lib/drilldown-context';
 import { useToast } from '@/lib/toast-context';
@@ -117,6 +117,14 @@ export default function AnnualPage() {
     setPicked(null);
   };
 
+  // The print window also saves a PDF; browsers name the file after the page title
+  const print = () => {
+    const title = document.title;
+    document.title = `Annual spending ${selected === 'all' ? combinedLabel : selected}`;
+    window.addEventListener('afterprint', () => { document.title = title; }, { once: true });
+    window.print();
+  };
+
   if (loading) return <div className="py-20 text-center text-th-muted">Loading…</div>;
 
   const combinedLabel = combined.length > 1 ? `${combined[0].year}–${combined[combined.length - 1].year}` : combined[0]?.year;
@@ -127,7 +135,7 @@ export default function AnnualPage() {
       : !current ? ''
         : current.source === 'typed'
           ? `Typed in by hand.${current.unusedTransactions ? ` ${current.unusedTransactions} transactions from ${current.year} are not used.` : ''}`
-          : `From your transactions, ${MONTHS[current.from - 1]}–${MONTHS[current.from + current.months - 2]}${current.inProgress ? ' so far' : ''}. Click a line to see them.`;
+          : `From your transactions, ${MONTHS[current.from - 1]}–${MONTHS[current.from + current.months - 2]}${current.inProgress ? ' so far' : ''}.`;
   const yearlyLabel = current && !editing && current.months < 12 ? `${current.months} mo total` : 'Yearly';
 
   const openLine = current?.source === 'transactions' && !editing
@@ -190,7 +198,7 @@ export default function AnnualPage() {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-4 print:hidden">
         <div>
           <h1 className="page-header">Annual</h1>
           <p className="text-sm text-th-muted mt-1">What a month costs, year by year.</p>
@@ -220,7 +228,7 @@ export default function AnnualPage() {
       ) : (
         <>
           {!editing && (
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3 print:hidden">
               <Segmented label="Year" value={String(selected)} onChange={v => setPicked(v === 'all' ? 'all' : Number(v))}
                 options={[...(years.length > 1 ? [{ value: 'all', label: 'All years' }] : []), ...[...years].reverse().map(y => ({ value: String(y.year), label: String(y.year) }))]} />
               {years.some(y => y.totals.business_expense > 0) && (
@@ -230,11 +238,11 @@ export default function AnnualPage() {
             </div>
           )}
 
-          <div className="bg-th-card rounded-2xl overflow-hidden shadow-[var(--shadow-card)]">
+          <div className="print-sheet bg-th-card rounded-2xl overflow-hidden shadow-[var(--shadow-card)]">
             <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-4">
               <div>
-                <p className="text-xl font-bold text-th-heading num">{editing ? editYear : selected === 'all' ? `All years, ${combinedLabel}` : selected}</p>
-                <p className="text-sm text-th-muted mt-0.5">{subtitle}</p>
+                <p className="text-xl font-bold text-th-heading num"><span className="hidden print:inline">Annual spending, </span>{editing ? editYear : selected === 'all' ? `All years, ${combinedLabel}` : selected}</p>
+                <p className="text-sm text-th-muted mt-0.5">{subtitle}{openLine && <span className="print:hidden"> Click a line to see them.</span>}</p>
                 {!editing && !includeBusiness && businessYearly > 0 && (
                   <p className="text-sm text-th-muted mt-0.5">Leaves out {formatCurrency(businessYearly)} a year of business spending.</p>
                 )}
@@ -249,14 +257,21 @@ export default function AnnualPage() {
                   <button onClick={() => setEditYear(null)} disabled={saving} className="btn-secondary !px-4 !py-2 text-sm">Cancel</button>
                   <button onClick={save} disabled={saving} className="btn-primary !px-4 !py-2 text-sm">{saving ? 'Saving…' : 'Save'}</button>
                 </div>
-              ) : current?.source === 'typed' && (
-                <button onClick={() => startEdit(current.year)} className="btn-secondary !px-4 !py-2 text-sm flex items-center gap-2">
-                  <Pencil className="w-4 h-4" /> Edit
-                </button>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2 print:hidden">
+                  {current?.source === 'typed' && (
+                    <button onClick={() => startEdit(current.year)} className="btn-secondary !px-4 !py-2 text-sm flex items-center gap-2">
+                      <Pencil className="w-4 h-4" /> Edit
+                    </button>
+                  )}
+                  <button onClick={print} className="btn-secondary !px-4 !py-2 text-sm flex items-center gap-2">
+                    <Printer className="w-4 h-4" /> Print or save PDF
+                  </button>
+                </div>
               )}
             </div>
 
-            <div className="grid lg:grid-cols-2 lg:divide-x divide-[var(--border-color)]">
+            <div className="grid lg:grid-cols-2 print:grid-cols-2 lg:divide-x print:divide-x divide-[var(--border-color)]">
               {[0, 1].map(col => <div key={col}>{ANNUAL_SECTIONS.filter(s => s.column === col).map(block)}</div>)}
             </div>
 
@@ -311,7 +326,7 @@ function Compare({ mode, setMode, includeBusiness, columns, all, nameOf }: {
   );
 
   return (
-    <div className="bg-th-card rounded-2xl overflow-hidden shadow-[var(--shadow-card)]">
+    <div className="bg-th-card rounded-2xl overflow-hidden shadow-[var(--shadow-card)] print:hidden">
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4">
         <h2 className="section-header">Years side by side</h2>
         <Segmented label="Show" value={mode} onChange={v => setMode(v as 'monthly' | 'yearly')}
