@@ -19,7 +19,7 @@ No test framework is configured.
 
 ### Route Groups
 - `src/app/(marketing)/` — Public landing page at `/`, no auth required
-- `src/app/(app)/` — Authenticated pages: `/dashboard`, `/accounts`, `/transactions`, `/networth`, `/crypto`, `/stocks`, `/fire`, `/import`
+- `src/app/(app)/` — Authenticated pages: `/dashboard`, `/accounts`, `/transactions`, `/networth`, `/history`, `/annual`, `/crypto`, `/stocks`, `/fire`, `/import`
 - `src/app/auth/` — Login/signup pages
 - `src/app/api/` — API routes for Stripe (checkout, portal, webhook), Plaid (link-token, exchange-token, sync, connections), and price fetching
 
@@ -59,4 +59,4 @@ Required in `.env.local`:
 
 ## Database
 
-Schema is in `supabase-schema.sql`. All tables use RLS with `user_id` policies. Tables: profiles, accounts, transactions, crypto_holdings, stock_holdings, price_history, net_worth_snapshots, plaid_items, plaid_accounts, subscriptions.
+Schema is in `supabase-schema.sql`. All tables use RLS with `user_id` policies. Tables: profiles, accounts, transactions, crypto_holdings, stock_holdings, price_history, net_worth_snapshots, annual_budgets, plaid_items, plaid_accounts, subscriptions.

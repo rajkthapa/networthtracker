@@ -92,6 +92,13 @@ export interface AccountSnapshot {
   balance: number;
 }
 
+// A year's monthly average for one expense category, typed in by the user
+export interface AnnualBudget {
+  year: number;
+  category: string;
+  monthly: number;
+}
+
 export interface FIREData {
   currentNetWorth: number;
   annualExpenses: number;

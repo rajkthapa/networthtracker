@@ -1,7 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useState, useMemo, useCallback, useEffect, useRef, type ReactNode } from 'react';
-import { Account, Transaction, CryptoHolding, StockHolding, NetWorthSnapshot, MonthlyData, AccountSnapshot, Category, MonthRange } from './types';
+import { Account, Transaction, CryptoHolding, StockHolding, NetWorthSnapshot, MonthlyData, AccountSnapshot, AnnualBudget, Category, MonthRange } from './types';
 import { ACCOUNT_TYPES, DEBT_TYPES, LIQUID_ACCOUNT_TYPES } from './utils';
 import { useAuth } from './auth-context';
 import { createClient } from './supabase';
@@ -124,6 +124,11 @@ interface AppState {
   // Crypto portfolio value per month (crypto isn't an account, so it has its own history)
   cryptoSnapshots: CryptoSnapshot[];
   upsertCryptoSnapshot: (month: string, value: number, source?: CryptoSnapshot['source']) => Promise<void>;
+
+  // Years typed in by hand (monthly average per category), for years with no transactions
+  annualBudgets: AnnualBudget[];
+  saveAnnualBudget: (year: number, monthly: Record<string, number>) => Promise<boolean>;
+  deleteAnnualBudget: (year: number) => Promise<boolean>;
 }
 
 export type CryptoSnapshot = { month: string; value: number; source: 'manual' | 'auto' | 'estimated'; note?: string };
@@ -147,6 +152,19 @@ function getPrevMonth(yyyymm: string): string {
 function getCurrentMonth(): string {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+// Supabase returns at most 1,000 rows per request, and drops the rest silently.
+const PAGE_SIZE = 1000;
+async function fetchAllTransactions(supabase: ReturnType<typeof createClient>, userId: string) {
+  const rows: any[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await supabase.from('transactions').select('*').eq('user_id', userId)
+      .order('date', { ascending: false }).order('id').range(from, from + PAGE_SIZE - 1);
+    if (error) console.error('Loading transactions failed', error);
+    rows.push(...(data || []));
+    if (!data || data.length < PAGE_SIZE) return rows;
+  }
 }
 
 // Map DB row to app types
@@ -245,6 +263,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [netWorthHistory, setNetWorthHistory] = useState<NetWorthSnapshot[]>([]);
   const [accountSnapshots, setAccountSnapshots] = useState<AccountSnapshot[]>([]);
   const [cryptoSnapshots, setCryptoSnapshots] = useState<CryptoSnapshot[]>([]);
+  const [annualBudgets, setAnnualBudgets] = useState<AnnualBudget[]>([]);
   const [defaultCategories, setDefaultCategories] = useState<Category[]>([]);
   const [userCategories, setUserCategories] = useState<Category[]>([]);
   const [hiddenCategoryIds, setHiddenCategoryIds] = useState<string[]>([]);
@@ -262,6 +281,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setNetWorthHistory([]);
       setAccountSnapshots([]);
       setCryptoSnapshots([]);
+      setAnnualBudgets([]);
       setDefaultCategories([]);
       setUserCategories([]);
       setHiddenCategoryIds([]);
@@ -273,9 +293,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     async function fetchAll() {
       setLoading(true);
-      const [accRes, txnRes, cryptoRes, stockRes, snapRes, accSnapRes, defCatRes, userCatRes, profileRes, cryptoSnapRes] = await Promise.all([
+      const [accRes, txnRows, cryptoRes, stockRes, snapRes, accSnapRes, defCatRes, userCatRes, profileRes, cryptoSnapRes, annualRes] = await Promise.all([
         supabase.from('accounts').select('*').eq('user_id', user!.id).order('created_at', { ascending: false }),
-        supabase.from('transactions').select('*').eq('user_id', user!.id).order('date', { ascending: false }),
+        fetchAllTransactions(supabase, user!.id),
         supabase.from('crypto_holdings').select('*').eq('user_id', user!.id),
         supabase.from('stock_holdings').select('*').eq('user_id', user!.id),
         supabase.from('net_worth_snapshots').select('*').eq('user_id', user!.id).order('date', { ascending: true }),
@@ -284,12 +304,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
         supabase.from('user_categories').select('*').eq('user_id', user!.id).order('sort_order', { ascending: true }),
         supabase.from('profiles').select('hidden_category_ids, household_members').eq('id', user!.id).single(),
         supabase.from('crypto_snapshots').select('month, value, source, note').eq('user_id', user!.id).order('month', { ascending: true }),
+        supabase.from('annual_budgets').select('year, category, monthly').eq('user_id', user!.id),
       ]);
 
       if (cancelled) return;
 
       setAccounts((accRes.data || []).map(mapAccount));
-      setTransactions((txnRes.data || []).map(mapTransaction));
+      setTransactions(txnRows.map(mapTransaction));
       setCryptoHoldings((cryptoRes.data || []).map(mapCrypto));
       setStockHoldings((stockRes.data || []).map(mapStock));
       setNetWorthHistory((snapRes.data || []).map(mapSnapshot));
@@ -297,6 +318,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         id: r.id, accountId: r.account_id, month: r.month, balance: Number(r.balance),
       })));
       setCryptoSnapshots((cryptoSnapRes.data || []).map((r: any) => ({ month: r.month, value: Number(r.value), source: r.source || 'manual', note: r.note || undefined })));
+      setAnnualBudgets((annualRes.data || []).map((r: any) => ({ year: r.year, category: r.category, monthly: Number(r.monthly) })));
       setDefaultCategories((defCatRes.data || []).map(mapCategory));
       setUserCategories((userCatRes.data || []).map(mapCategory));
       setHiddenCategoryIds(profileRes.data?.hidden_category_ids || []);
@@ -708,6 +730,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [user, supabase]);
 
+  const saveAnnualBudget = useCallback(async (year: number, monthly: Record<string, number>) => {
+    if (!user) return false;
+    const entries = Object.entries(monthly).filter(([, v]) => v > 0);
+    if (entries.length === 0) return false;
+    const { error } = await supabase.from('annual_budgets').upsert(
+      entries.map(([category, v]) => ({ user_id: user.id, year, category, monthly: v, updated_at: new Date().toISOString() })),
+      { onConflict: 'user_id,year,category' },
+    );
+    if (error) return false;
+    // Rows the user cleared
+    const gone = annualBudgets.filter(b => b.year === year && !(monthly[b.category] > 0)).map(b => b.category);
+    if (gone.length > 0) {
+      const { error: delError } = await supabase.from('annual_budgets').delete().eq('user_id', user.id).eq('year', year).in('category', gone);
+      if (delError) return false;
+    }
+    setAnnualBudgets(prev => [...prev.filter(b => b.year !== year), ...entries.map(([category, v]) => ({ year, category, monthly: v }))]);
+    return true;
+  }, [user, supabase, annualBudgets]);
+
+  const deleteAnnualBudget = useCallback(async (year: number) => {
+    if (!user) return false;
+    const { error } = await supabase.from('annual_budgets').delete().eq('user_id', user.id).eq('year', year);
+    if (error) return false;
+    setAnnualBudgets(prev => prev.filter(b => b.year !== year));
+    return true;
+  }, [user, supabase]);
+
   const snapshotMonths = useMemo(() => {
     const set = new Set([...accountSnapshots.map(s => s.month), ...cryptoSnapshots.map(s => s.month)]);
     return Array.from(set).sort().reverse();
@@ -1002,6 +1051,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       projectedAnnualDividendIncome, projectedMonthlyDividendIncome, projectedDailyDividendIncome, projectedHourlyDividendIncome, dividendByHolding,
       accountSnapshots, upsertAccountSnapshot, getAccountBalanceForMonth, snapshotMonths,
       cryptoSnapshots, upsertCryptoSnapshot,
+      annualBudgets, saveAnnualBudget, deleteAnnualBudget,
     }}>
       {children}
     </AppContext.Provider>
